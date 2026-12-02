@@ -29,7 +29,11 @@ yantguard/
 ├── docs/                 Architecture and design notes
 ├── data/                 Local SQLite database (ignored by Git)
 ├── .env.example          Template for local settings
-└── requirements.txt
+Requirements
+├──base.txt
+├──macos.txt
+
+
 ```
 
 ## Quick start (Windows)
