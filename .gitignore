@@ -1,18 +1,37 @@
+# Local Python environments - each developer installs their own dependencies
 .venv/
 .venv-old/
+.venv-test/
+
+# Automatically generated Python and testing cache
 __pycache__/
 *.pyc
+.pytest_cache/
+.ipynb_checkpoints/
 
+# Sensitive configuration and API keys
 .env
 .env.*
+
+# Allow the shared environment configuration stemplate
 !.env.example
-.DS_Store
-.ipynb_checkpoints/
-.pytest_cache/
+
+# Local database and potentially sensitive application data
 *.db
+*.sqlite
+*.sqlite3
 data/
 
-# Desktop build output
+# Automatically generated operating system files
+
+#macOS
+.DS_Store 
+#Windows
+Thumbs.db 
+
+
+
+# Generated desktop application and temporary build files
 dist/
 build/
 *.spec.bak

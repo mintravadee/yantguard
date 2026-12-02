@@ -2,8 +2,8 @@ import asyncio
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 
+from fastapi.testclient import TestClient
 from app.main import app
 from app.gateway import gemini_client
 
