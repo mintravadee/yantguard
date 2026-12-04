@@ -1,111 +1,86 @@
 # Yant Guard
 
-Enterprise AI governance gateway (Senior Project I). Employees reach external AI
-services only through Yant Guard, so IT can control **who** uses **which** model,
-see what it **costs**, and keep sensitive data from leaving the company.
+Yant Guard is an AI governance gateway (Senior Project I) for Gemini and Groq. It uses department-level permissions and employee API keys to control access, tracks usage and costs, enforces monthly budgets, and can mask or block sensitive information in prompts. Administrators manage these settings in the built-in dashboard.
 
-Status: Phase 1 (gateway, users, API keys, permissions, request log) works.
-Cost tracking, monthly budgets, the prompt security filter and the dashboard are done. The desktop window is in testing; token optimization and memory are next.
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and roadmap.
+## Setup
 
-## Project layout
+Run these commands from the repository root. The project recommends Python 3.11. Add a `GEMINI_API_KEY`, a `GROQ_API_KEY`, or both to the local `.env` file. Keep that file out of Git and restart the gateway after making changes to it.
 
-```
-yantguard/
-├── app/                  Backend (FastAPI)
-│   ├── main.py             App entry point
-│   ├── gateway/            Provider clients, routes, schemas (Gemini, Groq)
-│   ├── governance/         Users, keys, permissions, request log, budgets, security filter (SQLite)
-│   └── dashboard/          Dashboard page served at /dashboard (HTML + JS)
-├── tests/                Automated tests (pytest)
-├── scripts/              Launchers and admin tools
-│   ├── run_gateway.bat     Start the server (Windows, double-click)
-│   ├── admin.bat           Admin menu: users, keys, permissions, budgets, security
-│   ├── open_dashboard.bat  Open the dashboard in the browser
-│   ├── run_desktop.bat     Run the desktop app (window)
-│   ├── build_desktop.bat   Build YantGuard.exe
-│   ├── run_gateway.ps1, admin_menu.py, manage.py, show_log.py
-├── desktop/              Desktop app: window + PyInstaller recipe
-├── docs/                 Architecture and design notes
-├── data/                 Local SQLite database (ignored by Git)
-├── .env.example          Template for local settings
-Requirements
-├──base.txt
-├──macos.txt
+### macOS
 
-
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements/macos.txt
+cp -n .env.example .env
 ```
 
-## Quick start (Windows)
+After editing `.env`, start the gateway:
 
-1. Copy `.env.example` to `.env` and fill in `GEMINI_API_KEY` and/or `GROQ_API_KEY`
-   (each setting appears once, written as `NAME=value`).
-2. Double-click `scripts\run_gateway.bat`. The first run installs packages; the API docs
-   open at http://127.0.0.1:8000/docs.
-3. Double-click `scripts\admin.bat`, create a user (option 1) and copy the key it prints.
-4. Allow the user's department to use a provider (option 7).
-5. In `/docs`, click **Authorize**, paste the key, and send a request to
-   `POST /api/gateway/request`:
+```bash
+bash scripts/run_gateway.sh --reload
+```
+
+`requirements/macos.txt` includes the shared dependencies and adds `uvloop`. The launcher uses `.venv/bin/python` and forwards arguments to Uvicorn.
+
+### Windows (PowerShell)
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements/base.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+After editing `.env`, start the gateway:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```
+
+Use the commands above for gateway setup. The existing `scripts\run_gateway.bat` and `scripts\run_gateway.ps1` still reference the removed root-level `requirements.txt`.
+
+## Send your first request
+
+1. Open the [dashboard](http://127.0.0.1:8000/dashboard) and create the administrator account on first visit.
+2. In **Manage**, create a department and a user, issue an API key for the user, and allow the department to use a configured provider. Provider access is denied by default.
+3. Open the [API docs](http://127.0.0.1:8000/docs), select **Authorize**, and enter the user's Yant Guard API key. Try `POST /api/gateway/request` with the following JSON. Use `gemini` instead of `groq` if you configured Gemini.
 
 ```json
 {"provider": "groq", "prompt": "Say hello in one short sentence."}
 ```
 
-Or from PowerShell:
+The gateway checks the `X-API-Key` header, department permissions, monthly budget, and prompt security rules before sending a request to the provider. The request log records metadata such as status, latency, and token usage. It does not store prompt text.
 
-```powershell
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/gateway/request `
-  -Headers @{"X-API-Key"="yg-YOUR-KEY"} -ContentType "application/json" `
-  -Body '{"provider":"groq","prompt":"Hello"}'
-```
+Set `GEMINI_MODEL` or `GROQ_MODEL` in `.env` to select a model available to your provider account. Gemini defaults to a 20-second timeout per attempt. Set `GEMINI_TIMEOUT_SECONDS` to a value greater than 0 and at most 300 to override it.
 
-6. Open the dashboard at http://127.0.0.1:8000/dashboard (or double-click
-   `scripts\open_dashboard.bat`). The first time, it asks you to create the administrator
-   account. After that you sign in with it. The **Manage** tab lets you add departments and
-   users, issue and revoke API keys, choose which providers each department may use, set
-   budgets and change the security rules, so the console admin menu is optional.
-7. Prefer a normal app window? Double-click `scripts\run_desktop.bat` (see desktop/README.md).
+## Desktop and administration
 
-Restart the server after changing `.env` (Uvicorn `--reload` does not reload it).
+The desktop app starts its own local gateway and displays the dashboard in a window. See [desktop setup and Windows packaging](desktop/README.md).
 
-## Manual setup (macOS / Linux)
-
-```sh
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env            # then add your keys
-python -m uvicorn app.main:app --reload
-python scripts/admin_menu.py    # admin menu
-```
-
-## How a request is handled
-
-1. `X-API-Key` must belong to an active user (otherwise `401`).
-2. The user's department must be allowed to use the requested provider (otherwise `403`).
-   Default is deny.
-3. The request is forwarded to the provider. Failures return safe messages: `503` for key
-   or model problems, `429` for rate limits, `504` for timeouts, `502` otherwise. Raw provider
-   messages and API keys are never returned or logged.
-4. Every request is recorded (user, provider, model, tokens, status, latency). The prompt
-   text is never stored.
-
-Gemini gets 60 seconds per attempt and retries once after a temporary error; set
-`GEMINI_TIMEOUT_SECONDS` (above 0, at most 300) to change it. Provider models are set with
-`GEMINI_MODEL` and `GROQ_MODEL`; if a model returns "not found", pick one that is available
-for your key. Set `YANTGUARD_REQUIRE_KEY=false` only for quick local experiments.
+For terminal administration, run `.venv/bin/python scripts/admin_menu.py` on macOS or `scripts\admin.bat` on Windows after creating the virtual environment.
 
 ## Tests
 
-```sh
-python -m pytest -q
+```bash
+# macOS
+.venv/bin/python -m pytest -q
 ```
 
-## Roadmap
+```powershell
+# Windows
+.\.venv\Scripts\python.exe -m pytest -q
+```
 
-1. Request log, users and API keys, permissions (done)
-2. Cost per request, monthly budgets and alerts (done)
-3. Security filter (mask, block) and audit log (done; approval step later)
-4. Usage and cost dashboard, built into the gateway at /dashboard (done)
-5. Desktop application shell
-6. Token optimization (cheaper-model routing)
-7. Memory system (semantic search of past work)
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `app/gateway/` | Gateway endpoint, schemas, and Gemini and Groq clients |
+| `app/governance/` | SQLite storage, users and API keys, permissions, budgets, prompt filtering, and logs |
+| `app/dashboard/` | Dashboard API and browser interface |
+| `desktop/` | Desktop entry point and Windows PyInstaller recipe |
+| `requirements/` | Shared and macOS dependency lists |
+| `scripts/` | Launchers and administration tools |
+| `tests/` | Automated tests |
+| `data/` | Local runtime data, ignored by Git |
+
+See the [architecture notes](docs/ARCHITECTURE.md) for the design and roadmap.
