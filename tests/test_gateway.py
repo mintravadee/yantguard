@@ -40,7 +40,7 @@ def mock_provider(monkeypatch, provider="groq"):
     monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
 
-    async def fake_generate(prompt):
+    async def fake_generate(prompt, *, deadline=None):
         return {
             "provider": provider,
             "model": "test-model",
@@ -235,7 +235,7 @@ def test_provider_timeout(monkeypatch, provider):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
 
-    async def fake_timeout(prompt):
+    async def fake_timeout(prompt, *, deadline=None):
         raise asyncio.TimeoutError()
 
     module = (
@@ -374,7 +374,7 @@ def test_provider_api_errors(
         )
         module = groq_client
 
-    async def fake_failure(prompt):
+    async def fake_failure(prompt, *, deadline=None):
         raise error
 
     monkeypatch.setattr(module, "generate", fake_failure)
@@ -405,7 +405,7 @@ def test_provider_transport_errors(monkeypatch, caplog, provider, failure):
         )
         module = groq_client
 
-    async def fake_failure(prompt):
+    async def fake_failure(prompt, *, deadline=None):
         raise error
 
     monkeypatch.setattr(module, "generate", fake_failure)

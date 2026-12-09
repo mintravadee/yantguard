@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 from app.dashboard.routes import api as dashboard_api, router as dashboard_router
+from app.gateway import gemini_client
 from app.gateway.routes import router as gateway_router
 from app.governance.db import init_db
 from app.governance.request_log import GATEWAY_PATH, RequestLogMiddleware
@@ -12,7 +13,10 @@ from app.governance.request_log import GATEWAY_PATH, RequestLogMiddleware
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()  # create yantguard.db and its tables on server start
-    yield
+    try:
+        yield
+    finally:
+        await gemini_client.close_client()
 
 
 app = FastAPI(

@@ -35,8 +35,9 @@ def mock_gemini_http(monkeypatch):
     """Run the real SDK and gateway against an in-memory HTTP transport."""
     monkeypatch.setenv("GEMINI_API_KEY", "SECRET_TEST_API_KEY")
     monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash")
-    monkeypatch.setenv("GEMINI_TIMEOUT_SECONDS", "60")
-    monkeypatch.setattr(gemini_client, "RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setenv("GEMINI_TIMEOUT_SECONDS", "20")
+    monkeypatch.setattr(gemini_client, "RETRY_DELAY_MIN_SECONDS", 0)
+    monkeypatch.setattr(gemini_client, "RETRY_DELAY_MAX_SECONDS", 0)
     original_client = gemini_client.genai.Client
     sdk_clients = []
 
@@ -46,7 +47,7 @@ def mock_gemini_http(monkeypatch):
         def create_client(*, api_key, http_options):
             transport = TrackingTransport(handler)
             http_clients.append(transport)
-            http_options.async_client_args = {"transport": transport}
+            http_options.async_client_args["transport"] = transport
             client = original_client(api_key=api_key, http_options=http_options)
             sdk_clients.append(client)
             return client
@@ -59,7 +60,7 @@ def mock_gemini_http(monkeypatch):
         client.close()
 
 
-@pytest.mark.parametrize("upstream_status", [408, 500, 502, 503, 504])
+@pytest.mark.parametrize("upstream_status", [500, 502, 503])
 def test_gemini_recovers_from_temporary_server_error(mock_gemini_http, caplog, upstream_status):
     requests = []
 
@@ -78,14 +79,12 @@ def test_gemini_recovers_from_temporary_server_error(mock_gemini_http, caplog, u
     assert response.status_code == 200
     assert response.json()["answer"] == "OK"
     assert len(requests) == 2
-    assert all(request.headers["X-Server-Timeout"] == "60" for request in requests)
-    assert all(request.extensions["timeout"]["read"] == 60 for request in requests)
     assert all(client.is_closed for client in http_clients)
     assert "SECRET_TEST_API_KEY" not in caplog.text + response.text
     assert "Private prompt" not in caplog.text + response.text
 
 
-@pytest.mark.parametrize("error_class", [httpx.ReadTimeout, httpx.ConnectError])
+@pytest.mark.parametrize("error_class", [httpx.ConnectTimeout, httpx.ConnectError])
 def test_gemini_recovers_from_transport_error(mock_gemini_http, error_class, caplog):
     requests = []
 
@@ -96,21 +95,26 @@ def test_gemini_recovers_from_transport_error(mock_gemini_http, error_class, cap
         return httpx.Response(200, json=SUCCESS)
 
     http_clients = mock_gemini_http(handler)
-    response = asyncio.run(gemini_client.generate("Hello"))
+    with TestClient(app) as client:
+        response = client.post(URL, json={"provider": "gemini", "prompt": "Hello"})
 
-    assert response["answer"] == "OK"
+    assert response.status_code == 200
+    assert response.json()["answer"] == "OK"
     assert len(requests) == 2
     assert all(client.is_closed for client in http_clients)
     assert "SECRET_TEST_API_KEY" not in caplog.text
     assert "Private prompt" not in caplog.text
 
 
-def test_gemini_stops_after_two_server_timeouts(mock_gemini_http):
+@pytest.mark.parametrize("upstream_status", [408, 504, None], ids=["408", "504", "read-timeout"])
+def test_gemini_does_not_retry_upstream_timeouts(mock_gemini_http, upstream_status):
     requests = []
 
     def handler(request):
         requests.append(request)
-        return httpx.Response(504, json={"error": {"status": "DEADLINE_EXCEEDED"}})
+        if upstream_status is None:
+            raise httpx.ReadTimeout("Read timed out", request=request)
+        return httpx.Response(upstream_status, json={"error": {"status": "DEADLINE_EXCEEDED"}})
 
     http_clients = mock_gemini_http(handler)
     with TestClient(app) as client:
@@ -118,7 +122,7 @@ def test_gemini_stops_after_two_server_timeouts(mock_gemini_http):
 
     assert response.status_code == 504
     assert response.json()["detail"] == "AI provider timed out"
-    assert len(requests) == 2
+    assert len(requests) == 1
     assert all(client.is_closed for client in http_clients)
 
 
@@ -141,7 +145,7 @@ def test_gemini_does_not_retry_configuration_or_quota_errors(
     assert all(client.is_closed for client in http_clients)
 
 
-def test_gemini_cancels_each_attempt_that_exceeds_deadline(mock_gemini_http, monkeypatch):
+def test_gemini_cancels_attempt_timeout_without_retry(mock_gemini_http, monkeypatch):
     requests = []
     cancelled = []
 
@@ -160,7 +164,7 @@ def test_gemini_cancels_each_attempt_that_exceeds_deadline(mock_gemini_http, mon
         response = client.post(URL, json={"provider": "gemini", "prompt": "Hello"})
 
     assert response.status_code == 504
-    assert len(requests) == len(cancelled) == 2
+    assert len(requests) == len(cancelled) == 1
     assert all(client.is_closed for client in http_clients)
 
 
@@ -179,6 +183,7 @@ def test_gateway_cancellation_closes_gemini_without_retry(mock_gemini_http, monk
 
     http_clients = mock_gemini_http(handler)
     monkeypatch.setattr(gemini_client, "get_gateway_timeout_seconds", lambda: 0.01)
+    monkeypatch.setattr(gemini_client, "CLEANUP_MARGIN_SECONDS", 0)
     with TestClient(app) as client:
         response = client.post(URL, json={"provider": "gemini", "prompt": "Hello"})
 
