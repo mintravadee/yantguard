@@ -152,14 +152,13 @@ def test_gemini_cancels_attempt_timeout_without_retry(mock_gemini_http, monkeypa
     async def handler(request):
         requests.append(request)
         try:
-            await asyncio.sleep(1)
-            return httpx.Response(200, json=SUCCESS)
+            await asyncio.Future()
         except asyncio.CancelledError:
             cancelled.append(request)
             raise
 
     http_clients = mock_gemini_http(handler)
-    monkeypatch.setenv("GEMINI_TIMEOUT_SECONDS", "0.01")
+    monkeypatch.setenv("GEMINI_TIMEOUT_SECONDS", "1")
     with TestClient(app) as client:
         response = client.post(URL, json={"provider": "gemini", "prompt": "Hello"})
 
@@ -175,14 +174,14 @@ def test_gateway_cancellation_closes_gemini_without_retry(mock_gemini_http, monk
     async def handler(request):
         requests.append(request)
         try:
-            await asyncio.sleep(1)
-            return httpx.Response(200, json=SUCCESS)
+            await asyncio.Future()
         except asyncio.CancelledError:
             cancelled.append(request)
             raise
 
     http_clients = mock_gemini_http(handler)
-    monkeypatch.setattr(gemini_client, "get_gateway_timeout_seconds", lambda: 0.01)
+    # Give the SDK time to start the request before the gateway cancels it.
+    monkeypatch.setattr(gemini_client, "get_gateway_timeout_seconds", lambda: 1.0)
     monkeypatch.setattr(gemini_client, "CLEANUP_MARGIN_SECONDS", 0)
     with TestClient(app) as client:
         response = client.post(URL, json={"provider": "gemini", "prompt": "Hello"})
