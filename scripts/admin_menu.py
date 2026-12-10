@@ -149,7 +149,7 @@ def set_access() -> None:
     dept = pick_existing_department()
     if not dept:
         return
-    provider = ask(f"Provider ({', '.join(users.KNOWN_PROVIDERS)}): ").lower()
+    provider = ask(f"Provider ({', '.join(users.known_providers())}): ").lower()
     action = ask("Type 'allow' or 'block': ").lower()
     if action == "allow":
         users.grant_provider(dept, provider)

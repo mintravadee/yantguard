@@ -24,7 +24,7 @@ from app.governance.budgets import budget_status
 from app.governance.db import init_db, log_request
 from app.governance.pricing import calculate_cost
 from app.governance.security import filter_enabled, scan_prompt, write_audit
-from app.governance.users import KNOWN_PROVIDERS, authenticate, is_provider_allowed
+from app.governance.users import authenticate, is_provider_allowed, known_providers
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
             department = who["department"]
 
             # Step 4: default deny. Unknown provider names fall through to Min's validation (422).
-            if isinstance(provider, str) and provider.lower() in KNOWN_PROVIDERS:
+            if isinstance(provider, str) and provider.lower() in known_providers():
                 if not is_provider_allowed(who["department"], provider):
                     self._safe_log(
                         provider, user_name, 403, b"", started,

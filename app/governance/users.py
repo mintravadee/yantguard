@@ -7,8 +7,13 @@ from app.governance.db import get_conn, init_db
 
 KEY_PREFIX = "yg-"
 
-# Providers the gateway knows (must match Min's GatewayRequest.provider).
+# The two built-in providers. Providers the company adds in the dashboard come from known_providers().
 KNOWN_PROVIDERS = ("gemini", "groq")
+
+
+def known_providers() -> tuple:
+    from app.governance import providers  # imported here: providers.py imports this module
+    return providers.known_providers()
 
 
 class GovernanceError(ValueError):
@@ -132,9 +137,10 @@ def _department_id(conn, department: str) -> int:
 
 def _check_provider(provider: str) -> str:
     provider = (provider or "").strip().lower()
-    if provider not in KNOWN_PROVIDERS:
+    names = known_providers()
+    if provider not in names:
         raise GovernanceError(
-            f"Unknown provider '{provider}'. Choose one of: {', '.join(KNOWN_PROVIDERS)}."
+            f"Unknown provider '{provider}'. Choose one of: {', '.join(names)}."
         )
     return provider
 

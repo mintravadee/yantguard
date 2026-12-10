@@ -254,8 +254,8 @@ $("key-copy").addEventListener("click", async () => {
 $("key-close").addEventListener("click", () => { $("keybox").hidden = true; $("key-value").textContent = ""; });
 
 async function act(fn, okText) {
-  try { const res = await fn(); if (okText) notify(okText, true); await loadManage(); if (res && res.key) showKey(res.user, res.key); }
-  catch (e) { notify(e.message, false); }
+  try { const res = await fn(); if (okText) notify(okText, true); await loadManage(); if (res && res.key) showKey(res.user, res.key); return true; }
+  catch (e) { notify(e.message, false); return false; }
 }
 function button(label, onclick, cls) { const b = el("button", { type: "button", class: "small " + (cls || "") }, label); b.addEventListener("click", onclick); return b; }
 
@@ -319,6 +319,139 @@ function renderUsers(d) {
   t.appendChild(body); box.appendChild(t);
 }
 
+// ---- AI providers
+const PRESETS = [
+  { id: "gemini", label: "Google Gemini", builtin: true, hint: "Paste your Gemini API key (from Google AI Studio)." },
+  { id: "groq", label: "Groq", builtin: true, hint: "Paste your Groq API key." },
+  { id: "openai", label: "OpenAI", url: "https://api.openai.com/v1", hint: "Enter the model name your OpenAI account can use." },
+  { id: "mistral", label: "Mistral AI", url: "https://api.mistral.ai/v1", hint: "Enter the model name your Mistral account can use." },
+  { id: "deepseek", label: "DeepSeek", url: "https://api.deepseek.com", hint: "Enter the model name your DeepSeek account can use." },
+  { id: "together", label: "Together AI", url: "https://api.together.xyz/v1", hint: "Enter the model name your Together account can use." },
+  { id: "openrouter", label: "OpenRouter", url: "https://openrouter.ai/api/v1", hint: "Enter the model name, for example vendor/model." },
+  { id: "meta", label: "Meta (Muse)", url: "https://api.meta.ai/v1", hint: "Model names look like muse-spark-1.1. Create the key in the Meta Model API dashboard." },
+  { id: "ollama", label: "Local model (Ollama, LM Studio)", url: "http://localhost:11434/v1", local: true, hint: "Runs on this computer. No API key is needed." },
+  { id: "custom", label: "Other (OpenAI-compatible API)", url: "", custom: true, hint: "Any service that offers an OpenAI-style /chat/completions API." },
+];
+let providerList = [];
+
+function setPreset(id) {
+  const p = PRESETS.find((x) => x.id === id) || PRESETS[0];
+  $("pv-preset").value = p.id;
+  $("pv-name-box").hidden = !p.custom; $("pv-url-box").hidden = !!p.builtin;
+  if (!p.custom) $("pv-name").value = p.id;
+  $("pv-url").value = p.url || "";
+  $("pv-hint").textContent = p.hint;
+  $("pv-key").placeholder = p.local ? "(not needed)" : "";
+}
+function resetProviderForm() {
+  $("form-provider").reset(); setPreset("gemini");
+  $("pv-preset").disabled = false; $("pv-name").disabled = false; $("pv-cancel").hidden = true;
+  $("pv-save").textContent = "Save and test"; $("pv-key").placeholder = "";
+  $("pv-models").replaceChildren(); setStatus("", true);
+}
+function setStatus(text, good) { const s = $("pv-status"); s.textContent = text; s.className = good ? "muted note" : "error"; }
+
+// A few providers can be recognised from the start of their keys. This only changes the selection.
+const KEY_HINTS = [["AIza", "gemini"], ["gsk_", "groq"], ["sk-or-", "openrouter"]];
+const PREFERRED = { gemini: /flash-lite/, groq: /gpt-oss-20b/ };
+
+async function loadModels() {
+  const key = $("pv-key").value.trim();
+  const name = ($("pv-name").value || $("pv-preset").value).trim();
+  const editing = $("pv-preset").disabled;
+  const local = (PRESETS.find((x) => x.id === $("pv-preset").value) || {}).local;
+  if (!key && !editing && !local) { setStatus("Paste the API key first.", false); return; }
+  setStatus("Checking the key ...", true);
+  try {
+    const r = await post("/providers/discover", { name: name, base_url: $("pv-url").value || null, api_key: key || null });
+    const list = $("pv-models"); list.replaceChildren();
+    r.models.forEach((m) => list.appendChild(el("option", { value: m })));
+    if (r.ok && r.models.length && !$("pv-model").value) {
+      const want = PREFERRED[name], pick = want && r.models.find((m) => want.test(m));
+      $("pv-model").value = pick || r.models[0];
+    }
+    setStatus(r.message, r.ok);
+  } catch (e) { setStatus(e.message, false); }
+}
+function editProvider(pv) {
+  const preset = PRESETS.find((x) => x.id === pv.name) ? pv.name : "custom";
+  setPreset(preset);
+  $("pv-preset").disabled = true;
+  $("pv-name").value = pv.name; $("pv-name").disabled = true;
+  $("pv-url").value = pv.base_url || ""; $("pv-model").value = pv.model || "";
+  $("pv-price-in").value = pv.price_in == null ? "" : pv.price_in; $("pv-price-out").value = pv.price_out == null ? "" : pv.price_out;
+  $("pv-key").value = ""; $("pv-key").placeholder = pv.key_hint ? "keep " + pv.key_hint + " (leave empty)" : "";
+  $("pv-save").textContent = "Save and test"; $("pv-cancel").hidden = false;
+  $("pv-models").replaceChildren(); setStatus("Press 'Check key and load models' to see the available models.", true);
+  $("form-provider").scrollIntoView({ block: "nearest" });
+}
+
+function renderProviders(list) {
+  providerList = list;
+  const box = $("m-providers"); box.replaceChildren();
+  if (!list.some((p) => p.configured)) {
+    box.appendChild(el("p", { class: "msg bad" }, "No AI provider is set up yet. Add one below to start using the gateway."));
+  }
+  if (!list.length) return;
+  const t = el("table"), head = el("tr");
+  ["Provider", "Model", "API key", "Status", "Actions"].forEach((h) => head.appendChild(el("th", {}, h)));
+  t.appendChild(el("thead")).appendChild(head);
+  const body = el("tbody");
+  list.forEach((p) => {
+    const tr = el("tr");
+    tr.appendChild(el("td", {}, p.label + " (" + p.name + ")"));
+    tr.appendChild(el("td", {}, p.model || "-"));
+    tr.appendChild(el("td", {}, p.key_hint ? p.key_hint + (p.key_source === ".env" ? "  (from .env)" : "") : (p.configured ? "not needed" : "-")));
+    tr.appendChild(el("td", {}, p.configured ? "✅ ready" : "⚠️ no key"));
+    const actions = el("td"), abox = el("div", { class: "inline" });
+    abox.appendChild(button("Test", () => testProvider(p.name)));
+    abox.appendChild(button(p.configured || p.kind === "openai" ? "Edit" : "Set up", () => editProvider(p)));
+    if (p.kind === "openai" || p.key_source === "dashboard") {
+      abox.appendChild(button("Remove", () => {
+        const msg = p.kind === "openai" ? "Remove " + p.label + "? Departments will lose access to it." : "Remove the key saved for " + p.label + "? It will stop working until you add a key again.";
+        if (confirm(msg)) act(() => post("/providers/" + encodeURIComponent(p.name) + "/delete", {}), p.label + " removed.");
+      }, "danger"));
+    }
+    actions.appendChild(abox); tr.appendChild(actions); body.appendChild(tr);
+  });
+  t.appendChild(body); box.appendChild(t);
+}
+
+async function testProvider(name) {
+  notify("Testing " + name + " ...", true);
+  try {
+    const r = await post("/providers/" + encodeURIComponent(name) + "/test", {});
+    notify(name + ": " + r.message, r.ok);
+  } catch (e) { notify(e.message, false); }
+}
+
+PRESETS.forEach((p) => $("pv-preset").appendChild(el("option", { value: p.id }, p.label)));
+$("pv-preset").addEventListener("change", () => setPreset($("pv-preset").value));
+$("pv-cancel").addEventListener("click", resetProviderForm);
+$("pv-load").addEventListener("click", loadModels);
+$("pv-key").addEventListener("input", () => {
+  if ($("pv-preset").disabled) return;
+  const key = $("pv-key").value.trim(), hit = KEY_HINTS.find(([prefix]) => key.startsWith(prefix));
+  if (hit && $("pv-preset").value !== hit[1]) { setPreset(hit[1]); setStatus("This looks like a " + PRESETS.find((x) => x.id === hit[1]).label + " key, so the provider was changed.", true); }
+});
+$("pv-key").addEventListener("change", () => { if ($("pv-key").value.trim()) loadModels(); });
+$("form-provider").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const num = (id) => $(id).value === "" ? null : Number(($(id).value));
+  const body = { name: $("pv-name").value, base_url: $("pv-url").value || null, model: $("pv-model").value || null,
+    api_key: $("pv-key").value || null, price_in: num("pv-price-in"), price_out: num("pv-price-out"),
+    new: !$("pv-preset").disabled };
+  const preset = PRESETS.find((x) => x.id === $("pv-preset").value);
+  if (preset && !preset.custom) body.label = preset.label;
+  let saved = body.name;
+  act(() => post("/providers", body).then((r) => { saved = r.name; return r; }),
+      "Provider saved. Testing it ...").then((ok) => {
+    if (!ok) return;
+    resetProviderForm();
+    testProvider(saved);
+  });
+});
+
 function renderRules(d) {
   const box = $("m-rules"); box.replaceChildren();
   const t = el("table"), head = el("tr");
@@ -342,6 +475,7 @@ async function loadManage() {
     if (!r.ok) throw new Error("The server answered HTTP " + r.status + ".");
     const d = await r.json();
     renderDepartments(d); renderUsers(d); renderRules(d);
+    renderProviders((await (await fetch("/dashboard/api/providers", { cache: "no-store" })).json()).providers);
     table($("m-actions"), [{ key: "created_at", label: "Time", fmt: when }, { key: "admin_name", label: "Admin" }, { key: "action", label: "Action" }, { key: "detail", label: "Details" }], d.actions, "Nothing yet.");
   } catch (e) { notify("Could not load the management data: " + e.message, false); }
 }
@@ -354,6 +488,8 @@ $("form-user").addEventListener("submit", (ev) => {
   ev.preventDefault();
   act(() => post("/users", { name: $("new-user").value, department: $("new-user-dept").value }), "User created. Copy the key below now.").then(() => { $("new-user").value = ""; });
 });
+
+setPreset("gemini");
 
 // ================================================================ start
 (async function start() {

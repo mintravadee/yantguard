@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app.governance import admins, analytics, budgets, security, users
+from app.governance import admins, analytics, budgets, providers, security, users
 from app.governance.users import GovernanceError
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -217,6 +217,23 @@ class BudgetIn(BaseModel):
     monthly_limit_usd: float | None = Field(default=None, ge=0, le=1e9)  # null or 0 removes the limit
 
 
+class ProviderIn(BaseModel):
+    name: str = Field(min_length=2, max_length=30)
+    label: str | None = Field(default=None, max_length=60)
+    base_url: str | None = Field(default=None, max_length=300)
+    model: str | None = Field(default=None, max_length=100)
+    api_key: str | None = Field(default=None, max_length=500)   # blank = keep the saved key
+    price_in: float | None = Field(default=None, ge=0, le=100000)
+    price_out: float | None = Field(default=None, ge=0, le=100000)
+    new: bool = False   # True = add another entry, never overwrite one that exists
+
+
+class DiscoverIn(BaseModel):
+    name: str = Field(min_length=2, max_length=30)
+    base_url: str | None = Field(default=None, max_length=300)
+    api_key: str | None = Field(default=None, max_length=500)   # blank = use the key already saved
+
+
 class RuleIn(BaseModel):
     rule: str = Field(max_length=40)
     action: str = Field(max_length=10)
@@ -237,7 +254,7 @@ def manage_overview():
     perms = {r["department"]: r["providers"] for r in users.list_permissions()}
     status = {b["department"]: b for b in budgets.all_budget_status()}
     return {
-        "providers": list(users.KNOWN_PROVIDERS),
+        "providers": [p["name"] for p in providers.list_providers() if p["configured"]],
         "departments": [{"name": n, "providers": perms[n], "budget": status[n]["limit"],
                          "spent": status[n]["spent"], "state": status[n]["state"]} for n in perms],
         "users": users.list_users(),
@@ -304,6 +321,88 @@ def set_budget(body: BudgetIn, admin: dict = Depends(current_admin)):
     else:
         _run(admin, "set budget", f"{body.department}: ${limit:.2f}", lambda: budgets.set_budget(body.department, limit))
     return {"ok": True}
+
+
+@protected.get("/providers")
+def list_providers():
+    return {"providers": providers.list_providers()}
+
+
+@protected.post("/providers")
+def save_provider(body: ProviderIn, admin: dict = Depends(current_admin)):
+    save = providers.add_provider if body.new else providers.save_provider
+    name = _run(admin, "saved provider", body.name.strip().lower(), lambda: save(
+        body.name, label=body.label, base_url=body.base_url, model=body.model, api_key=body.api_key,
+        price_in=body.price_in, price_out=body.price_out))
+    return {"ok": True, "name": name}
+
+
+def _models_error(status) -> str:
+    if status in (401, 403):
+        return "The provider rejected this API key. Check that it is copied completely."
+    if status == 402:
+        return "The key works, but the account has no credit left. Add balance on the provider's website."
+    if status == 429:
+        return "The provider says too many requests or the quota is used up. Try again in a moment."
+    return f"The model list could not be loaded (HTTP {status}). You can type the model name yourself."
+
+
+@protected.post("/providers/discover")
+async def discover_models(body: DiscoverIn):
+    """Check an API key and list the models it can use. Nothing is saved and the key is never returned."""
+    import httpx
+    from app.gateway import model_list
+    from app.gateway.openai_compat import ProviderStatusError
+    name = body.name.strip().lower()
+    try:
+        key = (body.api_key or "").strip() or providers.saved_key(name)
+        known = name in providers.BUILTIN
+        base = None if known else (body.base_url or (providers.get_custom(name) or {}).get("base_url"))
+        base = None if known else providers.clean_url(base)
+        if not key and not (base and providers.is_local(base)):
+            return {"ok": False, "models": [], "message": "Paste the API key first."}
+        models = await model_list.list_models(name=name, base_url=base, api_key=key)
+    except GovernanceError as exc:
+        return {"ok": False, "models": [], "message": str(exc)}
+    except ProviderStatusError as exc:
+        return {"ok": False, "models": [], "message": _models_error(exc.status_code)}
+    except httpx.TimeoutException:
+        return {"ok": False, "models": [], "message": "The provider did not answer in time. Try again."}
+    except httpx.RequestError:
+        return {"ok": False, "models": [], "message": "Could not reach the provider. Check the base URL and your internet connection."}
+    except ValueError:
+        return {"ok": False, "models": [], "message": "The provider answered, but not with a model list. Type the model name yourself."}
+    if not models:
+        return {"ok": True, "models": [], "message": "The key works, but no models were listed. Type the model name yourself."}
+    return {"ok": True, "models": models, "message": f"Key accepted. {len(models)} models found."}
+
+
+@protected.post("/providers/{name}/delete")
+def delete_provider(name: str, admin: dict = Depends(current_admin)):
+    _run(admin, "removed provider", name.strip().lower(), lambda: providers.delete_provider(name))
+    return {"ok": True}
+
+
+@protected.post("/providers/{name}/test")
+async def test_provider(name: str, admin: dict = Depends(current_admin)):
+    """Send one tiny request through the real gateway code and say in plain words what happened."""
+    from app.gateway.routes import gateway_request  # imported here: the gateway imports governance code
+    from app.gateway.schemas import GatewayRequest
+    name = name.strip().lower()
+    started = time.perf_counter()
+    try:
+        result = await gateway_request(GatewayRequest(provider=name, prompt="Reply with the single word: OK"))
+        seconds = time.perf_counter() - started
+        admins.log_action(admin["username"], "tested provider", f"{name}: ok")
+        return {"ok": True, "status": 200, "message": f"Connected. {result.model} answered in {seconds:.1f} s."}
+    except HTTPException as exc:
+        admins.log_action(admin["username"], "tested provider", f"{name}: HTTP {exc.status_code}")
+        detail = exc.detail if isinstance(exc.detail, str) else "The request failed."
+        if exc.status_code == 422:
+            detail = "This provider is not set up yet. Save its settings first."
+        return {"ok": False, "status": exc.status_code, "message": detail}
+    except ValueError:
+        return {"ok": False, "status": 422, "message": "That is not a valid provider name."}
 
 
 @protected.post("/rules")
