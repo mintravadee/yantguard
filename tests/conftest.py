@@ -18,3 +18,9 @@ def fast_password_hashing(monkeypatch):
     """Real hashing takes ~0.3 s; tests use a cheap setting."""
     from app.governance import admins
     monkeypatch.setattr(admins, "ITERATIONS", 1000)
+
+
+@pytest.fixture(autouse=True)
+def env_keys_allowed_in_tests(monkeypatch):
+    """The app ignores GEMINI_API_KEY / GROQ_API_KEY from .env; most older tests still set them."""
+    monkeypatch.setenv("YANTGUARD_ALLOW_ENV_KEYS", "true")

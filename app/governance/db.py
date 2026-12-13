@@ -115,6 +115,19 @@ CREATE TABLE IF NOT EXISTS admin_log (
     detail     TEXT
 );
 
+-- v0.2: AI providers the company uses. API keys are stored encrypted, never in plain text.
+CREATE TABLE IF NOT EXISTS providers (
+    name        TEXT PRIMARY KEY,
+    label       TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('builtin', 'openai')),
+    base_url    TEXT,
+    model       TEXT,
+    api_key_enc TEXT,
+    price_in    REAL,
+    price_out   REAL,
+    updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
 -- Only a SHA-256 hash of each key is stored; the key itself is shown once at creation.
 CREATE TABLE IF NOT EXISTS api_keys (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,

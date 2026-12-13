@@ -18,7 +18,10 @@ def test_calculate_cost_known_model():
 
 
 def test_prefix_match_and_unknown_model():
-    assert pricing.calculate_cost("gemini-3.8-flash-001", 1_000_000, 0) == 0.30
+    assert pricing.calculate_cost("gemini-3.8-flash-001", 1_000_000, 0) == 0.75
+    # the longer name wins: flash-lite is not priced as flash
+    assert pricing.calculate_cost("gemini-3.5-flash-lite", 1_000_000, 0) == 0.30
+    assert pricing.calculate_cost("gemini-3.5-flash", 1_000_000, 0) == 1.50
     assert pricing.calculate_cost("mystery-model", 10, 10) is None
     assert pricing.calculate_cost(None, 10, 10) is None
     assert pricing.calculate_cost("openai/gpt-oss-20b", None, 10) is None

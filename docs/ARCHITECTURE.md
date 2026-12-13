@@ -25,6 +25,8 @@ governance code can be developed independently.
 | `app/gateway/` | Provider clients, request and response schemas, error mapping |
 | `app/governance/db.py` | SQLite connection and schema |
 | `app/governance/users.py` | Departments, users, API keys, provider permissions |
+| `app/governance/providers.py` | AI providers and their encrypted API keys (added in the dashboard) |
+| `app/gateway/openai_compat.py` | One adapter for any OpenAI-style API (OpenAI, Mistral, DeepSeek, local Ollama, ...) |
 | `app/governance/request_log.py` | Middleware: key check, permission check, logging |
 | `scripts/` | Launchers and admin tools |
 | `app/dashboard/` | Usage and cost dashboard served by the gateway at `/dashboard` (plain HTML/JS, no extra server) |
@@ -37,6 +39,7 @@ governance code can be developed independently.
 | `departments`, `users` | Who may use the gateway |
 | `api_keys` | Hashed keys (SHA-256), prefix for display, revoked flag |
 | `department_providers` | Which providers a department may use (default deny) |
+| `providers` | Providers the company set up: base URL, model, encrypted API key, optional prices |
 | `requests` | One row per gateway request: user, provider, model, tokens, status, latency |
 
 Prompt text and raw API keys are never stored.

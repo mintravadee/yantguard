@@ -90,6 +90,38 @@
       <p class="muted note">This is the only time the key is shown. If it is lost, use "Replace key".</p>
     </div>
 
+    <h3>AI providers</h3>
+    <p class="muted note">Add the AI services your company already pays for. Keys are stored encrypted and are never shown again.</p>
+    <div id="m-providers"></div>
+    <form id="form-provider" class="provider-form">
+      <div class="row-form">
+        <label>1. Provider <select id="pv-preset"></select></label>
+        <label id="pv-name-box">Name (letters and numbers) <input id="pv-name" type="text" maxlength="30" autocomplete="off"></label>
+        <label id="pv-url-box">Base URL <input id="pv-url" type="text" maxlength="300" autocomplete="off"></label>
+      </div>
+      <div class="row-form">
+        <label>2. API key <input id="pv-key" type="password" maxlength="500" autocomplete="new-password"></label>
+        <button type="button" id="pv-load">Check key and load models</button>
+      </div>
+      <p id="pv-status" class="muted note"></p>
+      <div class="row-form">
+        <label>3. Model (pick from the list or type one) <input id="pv-model" type="text" maxlength="100" list="pv-models" autocomplete="off"></label>
+        <datalist id="pv-models"></datalist>
+      </div>
+      <details class="note">
+        <summary>Prices (optional)</summary>
+        <div class="row-form">
+          <label>Price per 1M input tokens (USD) <input id="pv-price-in" type="number" min="0" step="0.0001"></label>
+          <label>Price per 1M output tokens (USD) <input id="pv-price-out" type="number" min="0" step="0.0001"></label>
+        </div>
+      </details>
+      <p id="pv-hint" class="muted note"></p>
+      <div class="row-form">
+        <button type="submit" id="pv-save">Save and test</button>
+        <button type="button" id="pv-cancel" hidden>Cancel edit</button>
+      </div>
+    </form>
+
     <h3>Departments: allowed providers and monthly budget</h3>
     <div id="m-departments"></div>
     <form id="form-department" class="row-form">

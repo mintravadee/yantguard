@@ -4,7 +4,7 @@ Yant Guard is an AI governance gateway (Senior Project I) for Gemini and Groq. I
 
 ## Setup
 
-Run these commands from the repository root. The project recommends Python 3.11. Add a `GEMINI_API_KEY`, a `GROQ_API_KEY`, or both to the local `.env` file. Keep that file out of Git and restart the gateway after making changes to it.
+Run these commands from the repository root. The project recommends Python 3.11. Configure provider API keys in the dashboard after starting the gateway. Keep the optional `.env` file out of Git and restart the gateway after changing settings in that file.
 
 ### macOS
 
@@ -41,8 +41,9 @@ Use the commands above for gateway setup. The existing `scripts\run_gateway.bat`
 ## Send your first request
 
 1. Open the [dashboard](http://127.0.0.1:8000/dashboard) and create the administrator account on first visit.
-2. In **Manage**, create a department and a user, issue an API key for the user, and allow the department to use a configured provider. Provider access is denied by default.
-3. Open the [API docs](http://127.0.0.1:8000/docs), select **Authorize**, and enter the user's Yant Guard API key. Try `POST /api/gateway/request` with the following JSON. Use `gemini` instead of `groq` if you configured Gemini.
+2. Under **Manage → AI providers**, add Gemini or Groq with its provider API key and choose a model. If you previously used `.env` for provider keys, enter them here. See [Provider setup](docs/PROVIDERS.md).
+3. In **Manage**, create a department and a user, issue an API key for the user, and allow the department to use a configured provider. Provider access is denied by default.
+4. Open the [API docs](http://127.0.0.1:8000/docs), select **Authorize**, and enter the user's Yant Guard API key. Try `POST /api/gateway/request` with the following JSON. Use `gemini` instead of `groq` if you configured Gemini.
 
 ```json
 {"provider": "groq", "prompt": "Say hello in one short sentence."}
@@ -50,7 +51,7 @@ Use the commands above for gateway setup. The existing `scripts\run_gateway.bat`
 
 The gateway checks the `X-API-Key` header, department permissions, monthly budget, and prompt security rules before sending a request to the provider. The request log records metadata such as status, latency, and token usage. It does not store prompt text.
 
-Set `GEMINI_MODEL` or `GROQ_MODEL` in `.env` to select a model available to your provider account. Gemini defaults to a 20-second timeout per attempt. Set `GEMINI_TIMEOUT_SECONDS` to a value greater than 0 and at most 300 to override it.
+Choose the model in the dashboard. Gemini defaults to a 20-second timeout per attempt. Set `GEMINI_TIMEOUT_SECONDS` in `.env` to a value greater than 0 and at most 42 to override it.
 
 ## Desktop and administration
 
