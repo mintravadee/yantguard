@@ -355,10 +355,15 @@ async def discover_models(body: DiscoverIn):
     from app.gateway.openai_compat import ProviderStatusError
     name = body.name.strip().lower()
     try:
-        key = (body.api_key or "").strip() or providers.saved_key(name)
-        known = name in providers.BUILTIN
-        base = None if known else (body.base_url or (providers.get_custom(name) or {}).get("base_url"))
-        base = None if known else providers.clean_url(base)
+        key = (body.api_key or "").strip()
+        base = None
+        if name in providers.BUILTIN:
+            key = key or providers.saved_key(name)
+        else:
+            saved = providers.get_custom(name) or {}
+            base = providers.clean_url(body.base_url or saved.get("base_url"))
+            if base == saved.get("base_url"):
+                key = key or saved["api_key"]
         if not key and not (base and providers.is_local(base)):
             return {"ok": False, "models": [], "message": "Paste the API key first."}
         models = await model_list.list_models(name=name, base_url=base, api_key=key)

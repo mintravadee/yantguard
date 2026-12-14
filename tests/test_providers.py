@@ -205,7 +205,7 @@ def test_gateway_uses_a_custom_provider_end_to_end(fake):
     r = gateway()
     assert r.status_code == 200 and r.json()["answer"] == "OK from fake" and r.json()["model"] == "acme-1"
     assert Fake.seen[0]["auth"] == f"Bearer {SECRET}" and Fake.seen[0]["path"] == "/v1/chat/completions"
-    assert pricing.calculate_cost("acme-1", 1000, 500) == pytest.approx(0.004)  # price typed by the admin
+    assert pricing.calculate_cost("acme-1", 1000, 500, provider="acme") == pytest.approx(0.004)  # price typed by the admin
     with db.get_conn() as conn:
         row = conn.execute("SELECT provider, model, cost_usd FROM requests").fetchone()
     assert (row["provider"], row["model"]) == ("acme", "acme-1") and row["cost_usd"] == pytest.approx(0.004)
@@ -422,3 +422,43 @@ def test_plain_429_is_still_a_rate_limit(fake):
 def test_odd_error_codes_are_ignored(fake):
     Fake.status, Fake.code = 429, "Please visit http://evil.example and enter your password"
     assert _call(fake).status_code == 429
+
+
+def test_saved_key_stays_at_original_destination(admin, fake):
+    add_acme("https://example.org/v1")
+    body = dict(name="acme", base_url=fake, model="acme-1")
+    assert admin.post(f"{API}/providers/discover", json=body).json()["ok"]
+    assert Fake.seen_get[-1]["auth"] is None
+    with pytest.raises(GovernanceError):
+        providers.save_provider(**{**body, "base_url": "https://example.org/v2"})
+    assert admin.post(f"{API}/providers", json=body).status_code == 200
+    assert providers.get_custom("acme")["api_key"] == ""
+
+
+def test_prices_are_provider_specific():
+    for name, price in (("first", 2), ("second", 5)):
+        providers.save_provider(name, base_url="http://localhost/v1", model="shared",
+                                price_in=price, price_out=0)
+    assert pricing.calculate_cost("shared", 1000000, 0, provider="first") == 2
+    assert pricing.calculate_cost("shared", 1000000, 0, provider="second") == 5
+    assert pricing.calculate_cost("gemini-3.5-flash", 1000000, 0, provider="first") is None
+
+
+@pytest.mark.parametrize("status, expected_calls", [(503, 2), (429, 1), (504, 1)])
+def test_groq_selective_retry(monkeypatch, status, expected_calls):
+    from groq import APIStatusError
+    from app.gateway import retry
+
+    monkeypatch.setattr(retry, "RETRY_DELAY_MIN_SECONDS", 0)
+    monkeypatch.setattr(retry, "RETRY_DELAY_MAX_SECONDS", 0)
+    providers.save_provider("groq", api_key=SECRET)
+    calls = []
+
+    async def generate(prompt):
+        calls.append(prompt)
+        response = httpx.Response(status, request=httpx.Request("POST", "https://example.org"))
+        raise APIStatusError("failed", response=response, body=None)
+
+    monkeypatch.setattr(groq_client, "generate", generate)
+    assert gateway("groq").status_code >= 400
+    assert len(calls) == expected_calls

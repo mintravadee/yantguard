@@ -1,7 +1,10 @@
 
 import os
 
+import httpx
 from groq import AsyncGroq
+
+from app.gateway import retry
 
 
 async def generate(prompt: str) -> dict:
@@ -13,7 +16,8 @@ async def generate(prompt: str) -> dict:
 
     async with AsyncGroq(
         api_key=api_key,
-        timeout=30.0
+        max_retries=0,
+        timeout=httpx.Timeout(retry.DEFAULT_ATTEMPT_TIMEOUT_SECONDS, connect=retry.CONNECT_TIMEOUT_SECONDS),
     ) as client:
         response = await client.chat.completions.create(
             model=model,

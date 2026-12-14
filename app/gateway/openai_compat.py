@@ -7,19 +7,9 @@ import re
 
 import httpx
 
+from app.gateway import retry
+from app.gateway.retry import ProviderStatusError
 from app.governance.providers import normalize_base_url
-
-CONNECT_TIMEOUT_SECONDS = 5.0
-TOTAL_TIMEOUT_SECONDS = 30.0
-
-
-class ProviderStatusError(Exception):
-    """The provider answered with an HTTP error. Only the status code is kept (messages can hold secrets)."""
-
-    def __init__(self, status_code: int, reason: str | None = None):
-        super().__init__(f"provider returned HTTP {status_code}")
-        self.status_code = status_code
-        self.reason = reason   # a short code such as "insufficient_quota", never free text
 
 
 _REASON = re.compile(r"^[a-z][a-z0-9_]{2,40}$")
@@ -54,7 +44,7 @@ async def generate(cfg: dict, prompt: str, *, transport=None) -> dict:
     body = {"model": cfg["model"], "messages": [{"role": "user", "content": prompt}]}
 
     async with httpx.AsyncClient(
-        timeout=httpx.Timeout(TOTAL_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS),
+        timeout=httpx.Timeout(retry.DEFAULT_ATTEMPT_TIMEOUT_SECONDS, connect=retry.CONNECT_TIMEOUT_SECONDS),
         transport=transport, follow_redirects=False,
     ) as client:
         response = await client.post(chat_url(cfg["base_url"]), headers=headers, json=body)

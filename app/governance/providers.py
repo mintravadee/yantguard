@@ -194,11 +194,11 @@ def list_providers() -> list:
     return out
 
 
-def model_prices() -> dict:
+def model_prices(provider: str) -> dict:
     """{model name: (input $/1M, output $/1M)} for providers where the admin entered prices."""
     prices = {}
     for name, row in _rows().items():
-        if row["price_in"] is None or row["price_out"] is None:
+        if name != provider or row["price_in"] is None or row["price_out"] is None:
             continue
         spec = BUILTIN.get(name)
         model = row["model"] or (spec and (os.getenv(spec["model_env"]) or spec["default_model"]))
@@ -210,7 +210,7 @@ def model_prices() -> dict:
 # ---------------------------------------------------------------- changing
 def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
                   price_in=None, price_out=None) -> str:
-    """Add or update a provider. A blank api_key keeps the key that is already saved."""
+    """Add or update a provider. A blank key is retained only for the same destination."""
     init_db()
     name = (name or "").strip().lower()
     api_key = _clean_key(api_key)
@@ -232,6 +232,8 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
             raise GovernanceError(f"'{name}' is already taken.")
         kind = "openai"
         base_url = clean_url(base_url)
+        if existing and existing["base_url"] != base_url:
+            existing = None  # Credentials belong to the original destination.
         if not model:
             raise GovernanceError("Enter the model name this provider should use.")
         label = (label or "").strip()[:60] or name.title()

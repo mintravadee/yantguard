@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException
 from google.genai.errors import APIError as GeminiAPIError
 from groq import APIConnectionError, APIStatusError, APITimeoutError
 
-from app.gateway import gemini_client, groq_client, openai_compat
+from app.gateway import gemini_client, groq_client, openai_compat, retry
 from app.gateway.schemas import GatewayRequest, GatewayResponse
 from app.governance import providers
 
@@ -16,7 +16,7 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-GROQ_TIMEOUT_SECONDS = 35.0
+GROQ_TIMEOUT_SECONDS = retry.GATEWAY_DEADLINE_SECONDS
 
 router = APIRouter(
     prefix="/api/gateway",
@@ -127,7 +127,7 @@ async def gateway_request(request: GatewayRequest) -> GatewayResponse:
                 status_code=503,
                 detail="Invalid GEMINI_TIMEOUT_SECONDS. "
                 "Use a number greater than 0 and at most "
-                f"{gemini_client.GATEWAY_DEADLINE_SECONDS - gemini_client.CLEANUP_MARGIN_SECONDS:g}.",
+                f"{retry.GATEWAY_DEADLINE_SECONDS - retry.CLEANUP_MARGIN_SECONDS:g}.",
             ) from None
 
     try:
@@ -141,16 +141,15 @@ async def gateway_request(request: GatewayRequest) -> GatewayResponse:
                 gemini_client.generate(request.prompt, deadline=deadline),
                 timeout=remaining_seconds,
             )
-        elif custom is not None:
-            result = await asyncio.wait_for(
-                openai_compat.generate(custom, request.prompt),
-                timeout=openai_compat.TOTAL_TIMEOUT_SECONDS,
-            )
         else:
-            result = await asyncio.wait_for(
-                groq_client.generate(request.prompt),
-                timeout=GROQ_TIMEOUT_SECONDS,
-            )
+            deadline = started_at + (retry.GATEWAY_DEADLINE_SECONDS if custom else GROQ_TIMEOUT_SECONDS)
+
+            def call():
+                if custom is not None:
+                    return openai_compat.generate(custom, request.prompt)
+                return groq_client.generate(request.prompt)
+
+            result = await retry.run(call, deadline)
 
         return GatewayResponse(**result)
 

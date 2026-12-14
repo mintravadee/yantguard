@@ -51,7 +51,9 @@ Use the commands above for gateway setup. The existing `scripts\run_gateway.bat`
 
 The gateway checks the `X-API-Key` header, department permissions, monthly budget, and prompt security rules before sending a request to the provider. The request log records metadata such as status, latency, and token usage. It does not store prompt text.
 
-Choose the model in the dashboard. Gemini defaults to a 20-second timeout per attempt. Set `GEMINI_TIMEOUT_SECONDS` in `.env` to a value greater than 0 and at most 42 to override it.
+Change keys and models in the Dashboard. Changes apply to the next request without restarting. If you change a custom provider’s base URL, enter its key again. A local server can use an empty key. Dashboard prices apply to the selected provider and model. Model overrides in `data/prices.json` remain global.
+
+Gemini, Groq, and OpenAI-compatible generation requests have a 45-second deadline, including 3 seconds reserved for cleanup. Each attempt defaults to 20 seconds. The gateway retries once after a connection setup failure or HTTP 500, 502, or 503 when enough time remains. Read timeouts and rate limits are never retried. To override Gemini’s per-attempt timeout, set `GEMINI_TIMEOUT_SECONDS` in `.env` to a value greater than 0 and at most 42.
 
 ## Desktop and administration
 

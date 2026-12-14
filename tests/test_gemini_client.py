@@ -36,8 +36,8 @@ def mock_gemini_http(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "SECRET_TEST_API_KEY")
     monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash")
     monkeypatch.setenv("GEMINI_TIMEOUT_SECONDS", "20")
-    monkeypatch.setattr(gemini_client, "RETRY_DELAY_MIN_SECONDS", 0)
-    monkeypatch.setattr(gemini_client, "RETRY_DELAY_MAX_SECONDS", 0)
+    monkeypatch.setattr(gemini_client.retry, "RETRY_DELAY_MIN_SECONDS", 0)
+    monkeypatch.setattr(gemini_client.retry, "RETRY_DELAY_MAX_SECONDS", 0)
     original_client = gemini_client.genai.Client
     sdk_clients = []
 
@@ -182,7 +182,7 @@ def test_gateway_cancellation_closes_gemini_without_retry(mock_gemini_http, monk
     http_clients = mock_gemini_http(handler)
     # Give the SDK time to start the request before the gateway cancels it.
     monkeypatch.setattr(gemini_client, "get_gateway_timeout_seconds", lambda: 1.0)
-    monkeypatch.setattr(gemini_client, "CLEANUP_MARGIN_SECONDS", 0)
+    monkeypatch.setattr(gemini_client.retry, "CLEANUP_MARGIN_SECONDS", 0)
     with TestClient(app) as client:
         response = client.post(URL, json={"provider": "gemini", "prompt": "Hello"})
 
@@ -200,3 +200,26 @@ def test_invalid_gemini_timeout_is_a_configuration_error(monkeypatch, value):
 
     assert response.status_code == 503
     assert "Invalid GEMINI_TIMEOUT_SECONDS" in response.json()["detail"]
+
+
+def test_dashboard_rotates_gemini_without_restart(mock_gemini_http, monkeypatch):
+    monkeypatch.setenv("YANTGUARD_ALLOW_ENV_KEYS", "false")
+    seen = []
+
+    def handler(request):
+        seen.append((request.headers["x-goog-api-key"], request.url.path))
+        return httpx.Response(200, json=SUCCESS)
+
+    transports = mock_gemini_http(handler)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        assert client.post("/dashboard/api/setup", json={
+            "username": "boss", "password": "correct horse"}).status_code == 200
+        for key, model in [("test-key-A12345", "gemini-3.5-flash"),
+                           ("test-key-B12345", "gemini-2.5-flash")]:
+            assert client.post("/dashboard/api/providers", json={
+                "name": "gemini", "api_key": key, "model": model}).status_code == 200
+            result = client.post(URL, json={"provider": "gemini", "prompt": "hello"})
+            assert result.status_code == 200 and result.json()["model"] == model
+            assert seen[-1][0] == key and model in seen[-1][1]
+        assert transports[0].is_closed and not transports[1].is_closed
+    assert transports[1].is_closed

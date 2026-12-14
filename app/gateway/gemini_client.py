@@ -1,34 +1,23 @@
 import asyncio
-import logging
 import math
 import os
-import random
 
 import httpx
 from google import genai
-from google.genai import errors, types
+from google.genai import types
 
-logger = logging.getLogger(__name__)
+from app.gateway import retry
 
-MAX_ATTEMPTS = 2
-CONNECT_TIMEOUT_SECONDS = 4.0
-DEFAULT_ATTEMPT_TIMEOUT_SECONDS = 20.0
-GATEWAY_DEADLINE_SECONDS = 45.0
-CLEANUP_MARGIN_SECONDS = 3.0
-RETRY_DELAY_MIN_SECONDS = 1.0
-RETRY_DELAY_MAX_SECONDS = 2.0
-MIN_RETRY_ATTEMPT_SECONDS = 5.0   
 MAX_OUTPUT_TOKENS = 1024
-RETRYABLE_STATUS_CODES = {500, 502, 503}
 
 _client: genai.Client | None = None
 _client_key: tuple | None = None
 
 
 def get_timeout_seconds() -> float:
-    raw = os.getenv("GEMINI_TIMEOUT_SECONDS") or str(DEFAULT_ATTEMPT_TIMEOUT_SECONDS)
+    raw = os.getenv("GEMINI_TIMEOUT_SECONDS") or str(retry.DEFAULT_ATTEMPT_TIMEOUT_SECONDS)
     timeout = float(raw)
-    max_allowed = GATEWAY_DEADLINE_SECONDS - CLEANUP_MARGIN_SECONDS
+    max_allowed = retry.GATEWAY_DEADLINE_SECONDS - retry.CLEANUP_MARGIN_SECONDS
     if not math.isfinite(timeout) or not 0 < timeout <= max_allowed:
         raise ValueError(
             f"GEMINI_TIMEOUT_SECONDS must be greater than 0 and at most {max_allowed}"
@@ -37,7 +26,17 @@ def get_timeout_seconds() -> float:
 
 
 def get_gateway_timeout_seconds() -> float:
-    return GATEWAY_DEADLINE_SECONDS
+    return retry.GATEWAY_DEADLINE_SECONDS
+
+
+_active: dict[genai.Client, int] = {}
+
+
+async def _close(client):
+    try:
+        await client.aio.aclose()
+    finally:
+        client.close()
 
 
 def _get_client(api_key: str, timeout_seconds: float) -> genai.Client:
@@ -51,7 +50,7 @@ def _get_client(api_key: str, timeout_seconds: float) -> genai.Client:
                 async_client_args={
                     "timeout": httpx.Timeout(
                         timeout_seconds,
-                        connect=min(CONNECT_TIMEOUT_SECONDS, timeout_seconds),
+                        connect=min(retry.CONNECT_TIMEOUT_SECONDS, timeout_seconds),
                     ),
                 },
                 retry_options=types.HttpRetryOptions(attempts=1),  # we retry ourselves
@@ -65,9 +64,10 @@ async def close_client() -> None:
     """Call once at app shutdown (e.g. FastAPI lifespan)."""
     global _client, _client_key
     if _client is not None:
-        await _client.aio.aclose()
-        _client = None
-        _client_key = None
+        old = _client
+        _client = _client_key = None
+        if old not in _active:
+            await _close(old)
 
 
 def _empty_answer_reason(response) -> str:
@@ -93,46 +93,27 @@ async def generate(prompt: str, *, deadline: float | None = None) -> dict:
         raise RuntimeError("Gemini API key is missing")
 
     timeout_seconds = get_timeout_seconds()
-    async_client = _get_client(api_key, timeout_seconds).aio
+    old = _client
+    client = _get_client(api_key, timeout_seconds)
+    _active[client] = _active.get(client, 0) + 1
+    try:
+        if old is not None and old is not client and old not in _active:
+            await _close(old)
+        return await _generate(client.aio, model, prompt, deadline, timeout_seconds)
+    finally:
+        _active[client] -= 1
+        if not _active[client]:
+            del _active[client]
+            if client is not _client:
+                await _close(client)
+
+
+async def _generate(async_client, model, prompt, deadline, timeout_seconds):
     config = types.GenerateContentConfig(max_output_tokens=MAX_OUTPUT_TOKENS)
-
-    response = None
-    for attempt in range(1, MAX_ATTEMPTS + 1):
-        remaining = deadline - loop.time() - CLEANUP_MARGIN_SECONDS
-        if remaining <= 0:
-            raise asyncio.TimeoutError("Gemini request deadline exhausted")
-
-        try:
-            response = await asyncio.wait_for(
-                async_client.models.generate_content(
-                    model=model, contents=prompt, config=config
-                ),
-                timeout=min(timeout_seconds, remaining),
-            )
-            break
-
-        except (httpx.ConnectError, httpx.ConnectTimeout, errors.APIError) as exc:
-            retryable = isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)) or (
-                exc.code in RETRYABLE_STATUS_CODES
-            )
-            if not retryable or attempt == MAX_ATTEMPTS:
-                raise
-
-            delay = random.uniform(RETRY_DELAY_MIN_SECONDS, RETRY_DELAY_MAX_SECONDS)
-            remaining = deadline - loop.time() - CLEANUP_MARGIN_SECONDS
-            if remaining < delay + MIN_RETRY_ATTEMPT_SECONDS:
-                raise
-
-            failure = exc.code if isinstance(exc, errors.APIError) else type(exc).__name__
-            logger.warning(
-                "Gemini attempt %s/%s failed (%s). Retrying in %.2f seconds.",
-                attempt, MAX_ATTEMPTS, failure, delay,
-            )
-            await asyncio.sleep(delay)
-
-        except httpx.TimeoutException as exc:
-            # Read/write/pool timeout: do NOT retry (the call may still be billed).
-            raise asyncio.TimeoutError("Gemini request timed out") from exc
+    response = await retry.run(
+        lambda: async_client.models.generate_content(model=model, contents=prompt, config=config),
+        deadline, timeout_seconds,
+    )
 
     answer = response.text if response is not None else None
     if not isinstance(answer, str) or not answer:

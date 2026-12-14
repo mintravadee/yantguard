@@ -34,11 +34,13 @@ PRICES = {
 OVERRIDE_FILE = data_dir() / "prices.json"
 
 
-def _table() -> dict:
-    table = dict(PRICES)
+def _table(provider) -> dict:
+    table = {model: pair for model, pair in PRICES.items()
+             if provider is None or provider == ("gemini" if model.startswith("gemini-") else "groq")}
     try:  # prices an admin typed on the Providers page
         from app.governance import providers
-        table.update(providers.model_prices())
+        if provider:
+            table.update(providers.model_prices(provider))
     except Exception:
         pass
     try:
@@ -50,12 +52,12 @@ def _table() -> dict:
     return table
 
 
-def calculate_cost(model, prompt_tokens, completion_tokens):
+def calculate_cost(model, prompt_tokens, completion_tokens, *, provider=None):
     """Return cost in USD (float, 8 decimals) or None if it cannot be known."""
     if not model or prompt_tokens is None or completion_tokens is None:
         return None
     name = str(model).lower()
-    table = _table()
+    table = _table(provider)
     # longest matching prefix wins, so "gemini-3.8-flash-001" matches "gemini-3.8-flash"
     matches = [k for k in table if name.startswith(k)]
     if not matches:

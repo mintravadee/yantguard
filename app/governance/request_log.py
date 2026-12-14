@@ -176,7 +176,8 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
             error = detail if isinstance(detail, str) else "request failed"
 
         model = data.get("model") if ok else None
-        cost = calculate_cost(model, usage.get("prompt_tokens"), usage.get("completion_tokens"))
+        cost = calculate_cost(model, usage.get("prompt_tokens"), usage.get("completion_tokens"),
+                              provider=data.get("provider", provider))
 
         init_db()
         log_request(
