@@ -46,6 +46,8 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
         try:
             payload = json.loads(await request.body())
             provider = payload.get("provider")
+            if not isinstance(provider, str):
+                provider = None
         except Exception:
             pass
 

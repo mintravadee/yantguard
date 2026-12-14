@@ -9,6 +9,7 @@ from groq import APIConnectionError, APIStatusError, APITimeoutError
 
 from app.main import app
 from app.gateway import gemini_client, groq_client
+from app.governance.db import get_conn
 
 client = TestClient(app)
 URL = "/api/gateway/request"
@@ -104,7 +105,7 @@ def test_success(monkeypatch, provider):
 
 @pytest.mark.parametrize(
     "provider",
-    ["openai", "claude", "unknown", "", None, 123]
+    ["openai", "claude", "unknown", ""],
 )
 def test_invalid_provider(provider):
     response = client.post(
@@ -116,6 +117,22 @@ def test_invalid_provider(provider):
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "provider",
+    [["gemini", "groq"], {"name": "gemini"}, 123, None, True],
+    ids=["array", "object", "number", "null", "boolean"],
+)
+def test_invalid_provider_type_is_logged(provider):
+    response = client.post(URL, json={"provider": provider, "prompt": "Hello"})
+    assert response.status_code == 422
+
+    with get_conn() as conn:
+        rows = conn.execute("SELECT status_code, provider FROM requests").fetchall()
+    assert len(rows) == 1
+    assert rows[0]["status_code"] == 422
+    assert rows[0]["provider"] is None
 
 
 # --------------------------------
