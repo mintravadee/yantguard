@@ -1,0 +1,4 @@
+# Development and linting tools (not required at runtime)
+# Install with: pip install -r requirements/dev.txt
+
+ruff>=0.17,<0.18

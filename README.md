@@ -1,10 +1,10 @@
 # Yant Guard
 
-Yant Guard is an AI governance gateway (Senior Project I) for Gemini and Groq. It uses department-level permissions and employee API keys to control access, tracks usage and costs, enforces monthly budgets, and can mask or block sensitive information in prompts. Administrators manage these settings in the built-in dashboard.
+Yant Guard is an AI governance gateway (Senior Project I) for Gemini, Groq, and OpenAI-compatible providers (including OpenAI, Mistral AI, DeepSeek, Together AI, OpenRouter, Meta (Muse), custom OpenAI-compatible APIs, and local servers such as LM Studio). It uses department-level permissions and employee API keys to control access, tracks usage and costs, enforces monthly budgets, and can mask or block sensitive information in prompts. Administrators manage these settings in the built-in dashboard.
 
 ## Setup
 
-Run these commands from the repository root. The project recommends Python 3.11. Configure provider API keys in the dashboard after starting the gateway. Keep the optional `.env` file out of Git and restart the gateway after changing settings in that file.
+Run these commands from the repository root. The project recommends Python 3.11. Configure provider API keys in the dashboard under **Manage → AI providers** after starting the gateway. Keep the optional `.env` file out of Git and restart the gateway after changing settings in that file (such as `YANTGUARD_REQUIRE_KEY` or `GEMINI_TIMEOUT_SECONDS`; provider keys in `.env` are ignored by default unless `YANTGUARD_ALLOW_ENV_KEYS=true`).
 
 ### macOS
 
@@ -36,14 +36,20 @@ After editing `.env`, start the gateway:
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
-Use the commands above for gateway setup. The existing `scripts\run_gateway.bat` and `scripts\run_gateway.ps1` still reference the removed root-level `requirements.txt`.
+Use the commands above for gateway setup; `scripts\run_gateway.bat` and `scripts\run_gateway.ps1` still expect a removed root-level `requirements.txt`.
 
 ## Send your first request
 
 1. Open the [dashboard](http://127.0.0.1:8000/dashboard) and create the administrator account on first visit.
-2. Under **Manage → AI providers**, add Gemini or Groq with its provider API key and choose a model. If you previously used `.env` for provider keys, enter them here. See [Provider setup](docs/PROVIDERS.md).
+2. Under **Manage → AI providers**, configure Gemini, Groq, or any OpenAI-compatible provider:
+   - **Key loading & auto-detection**: Select a provider preset or paste an API key directly (keys starting with `AIza`, `gsk_`, or `sk-or-` select Gemini, Groq, or OpenRouter automatically), then click **Check key and load models** to verify the key and fetch available models. When editing an existing provider, leave the key field empty to keep the saved key and still load models.
+   - **Model selection and pricing.** Choose a model from the loaded list or type a model name. Enter both input and output prices per million tokens, or leave both blank.
+   - **Saving & testing**: Click **Save and test** to save the configuration and send a test request, or use **Test** on any saved provider row at any time.
+   - **Custom providers**: Choose **Other (OpenAI-compatible API)** and enter a custom name, `https://` base URL, API key, and model name. If you change a custom provider’s base URL later, enter its API key again.
+   - **Optional local providers.** If you serve models locally, choose the **Local model** preset and enter the base URL your server uses for its `/chat/completions` endpoint. `http://` is allowed for loopback addresses such as `localhost` and `127.0.0.1`. You can leave the API key blank.
+   - **Security & live updates**: Provider keys are stored encrypted (Fernet) in SQLite and are never shown again (only the last 4 characters are displayed). Changes saved in the dashboard take effect on the next request without restarting the gateway. See [Provider setup](docs/PROVIDERS.md).
 3. In **Manage**, create a department and a user, issue an API key for the user, and allow the department to use a configured provider. Provider access is denied by default.
-4. Open the [API docs](http://127.0.0.1:8000/docs), select **Authorize**, and enter the user's Yant Guard API key. Try `POST /api/gateway/request` with the following JSON. Use `gemini` instead of `groq` if you configured Gemini.
+4. Open the [API docs](http://127.0.0.1:8000/docs), select **Authorize**, and enter the user's Yant Guard API key. Try `POST /api/gateway/request` with the following JSON, replacing `"groq"` with the provider identifier shown in parentheses in the dashboard’s **AI providers** table (for example, `"gemini"`, `"openai"`, a custom provider name, or `"openai-2"` if you added a second account).
 
 ```json
 {"provider": "groq", "prompt": "Say hello in one short sentence."}
@@ -51,13 +57,13 @@ Use the commands above for gateway setup. The existing `scripts\run_gateway.bat`
 
 The gateway checks the `X-API-Key` header, department permissions, monthly budget, and prompt security rules before sending a request to the provider. The request log records metadata such as status, latency, and token usage. It does not store prompt text.
 
-Change keys and models in the Dashboard. Changes apply to the next request without restarting. If you change a custom provider’s base URL, enter its key again. A local server can use an empty key. Dashboard prices apply to the selected provider and model. Model overrides in `data/prices.json` remain global.
+Dashboard prices apply to the selected provider and model, while model overrides in `data/prices.json` remain global.
 
 Gemini, Groq, and OpenAI-compatible generation requests have a 45-second deadline, including 3 seconds reserved for cleanup. Each attempt defaults to 20 seconds. The gateway retries once after a connection setup failure or HTTP 500, 502, or 503 when enough time remains. Read timeouts and rate limits are never retried. To override Gemini’s per-attempt timeout, set `GEMINI_TIMEOUT_SECONDS` in `.env` to a value greater than 0 and at most 42.
 
 ## Desktop and administration
 
-The desktop app starts its own local gateway and displays the dashboard in a window. See [desktop setup and Windows packaging](desktop/README.md).
+The desktop app starts its own local gateway and displays the dashboard in a window. See [desktop setup](desktop/README.md) for running from source and Windows packaging.
 
 For terminal administration, run `.venv/bin/python scripts/admin_menu.py` on macOS or `scripts\admin.bat` on Windows after creating the virtual environment.
 
@@ -77,7 +83,7 @@ For terminal administration, run `.venv/bin/python scripts/admin_menu.py` on mac
 
 | Path | Contents |
 | --- | --- |
-| `app/gateway/` | Gateway endpoint, schemas, and Gemini and Groq clients |
+| `app/gateway/` | Gateway endpoint, schemas, and Gemini, Groq, and OpenAI-compatible clients |
 | `app/governance/` | SQLite storage, users and API keys, permissions, budgets, prompt filtering, and logs |
 | `app/dashboard/` | Dashboard API and browser interface |
 | `desktop/` | Desktop entry point and Windows PyInstaller recipe |
