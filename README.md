@@ -36,7 +36,7 @@ After editing `.env`, start the gateway:
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
-Use the commands above for gateway setup; `scripts\run_gateway.bat` and `scripts\run_gateway.ps1` still expect a removed root-level `requirements.txt`.
+The `requirements` folder contains `base.txt` for shared dependencies, `macos.txt` for macOS, and `dev.txt` for development tools. On Windows, install `requirements/base.txt` and start the gateway with the Uvicorn command above. The Windows launcher scripts need updating before they can be used.
 
 ## Send your first request
 
