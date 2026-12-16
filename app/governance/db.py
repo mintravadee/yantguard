@@ -143,6 +143,9 @@ CREATE TABLE IF NOT EXISTS api_keys (
 def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(SCHEMA)
+        from app.governance.pricing_migration import upgrade
+
+        upgrade(conn)
 
 
 def log_request(
