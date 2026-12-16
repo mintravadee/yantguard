@@ -9,6 +9,7 @@ Origin check, login rate limit, strict Content-Security-Policy. The server liste
 127.0.0.1 only, so other computers cannot reach it.
 """
 import time
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -223,8 +224,8 @@ class ProviderIn(BaseModel):
     base_url: str | None = Field(default=None, max_length=300)
     model: str | None = Field(default=None, max_length=100)
     api_key: str | None = Field(default=None, max_length=500)   # blank = keep the saved key
-    price_in: float | None = Field(default=None, ge=0, le=100000)
-    price_out: float | None = Field(default=None, ge=0, le=100000)
+    price_in: Decimal | None = Field(default=None, ge=0, le=100000)
+    price_out: Decimal | None = Field(default=None, ge=0, le=100000)
     new: bool = False   # True = add another entry, never overwrite one that exists
 
 
@@ -333,7 +334,7 @@ def save_provider(body: ProviderIn, admin: dict = Depends(current_admin)):
     save = providers.add_provider if body.new else providers.save_provider
     name = _run(admin, "saved provider", body.name.strip().lower(), lambda: save(
         body.name, label=body.label, base_url=body.base_url, model=body.model, api_key=body.api_key,
-        price_in=body.price_in, price_out=body.price_out))
+        price_in=body.price_in, price_out=body.price_out, created_by=admin["username"]))
     return {"ok": True, "name": name}
 
 

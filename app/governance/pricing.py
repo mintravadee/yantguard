@@ -7,49 +7,49 @@ The free tiers cost you $0 in real life, so the number stored is the
 That is the figure budgets and the dashboard should use.
 
 Prices are USD per 1 million tokens and are ESTIMATES - check them against
-each provider's pricing page and edit PRICES below (or add a file
-data/prices.json, same shape, which overrides this table).
+each provider's pricing page. Rates are read from versioned SQLite storage.
+Dashboard saves and data/prices.json imports create new versions.
 A model that is not in the table gets cost None (unknown), never a made-up 0.
 """
-import json
+import logging
 from decimal import Decimal
 
+from app.governance.db import get_conn, init_db
+from app.governance.pricing_defaults import PRICES  # noqa: F401 (legacy import compatibility)
+from app.governance.pricing_imports import import_prices
+from app.governance.pricing_versions import PriceNotFound, get_price, now, timestamp
+from app.governance.users import GovernanceError
 from app.paths import data_dir
 
-# model-name prefix (lowercase) -> (input $/1M tokens, output $/1M tokens)
-PRICES = {
-    "openai/gpt-oss-20b": (0.075, 0.30),
-    "openai/gpt-oss-120b": (0.15, 0.60),
-    "llama-3.1-8b-instant": (0.05, 0.08),
-    "llama-3.3-70b-versatile": (0.59, 0.79),
-    # Gemini: Google's paid-tier list prices (checked 2026-12-03)
-    "gemini-3.5-flash-lite": (0.30, 2.50),
-    "gemini-3.5-flash": (1.50, 9.00),
-    "gemini-3.6-flash": (0.75, 3.75),   # introductory price through 2026-12-31, then 1.50 / 7.50
-    "gemini-3.7-flash": (0.75, 3.75),   # introductory price through 2026-12-31, then 1.50 / 7.50
-    "gemini-3.8-flash": (0.75, 3.75),   # introductory price through the end of 2026
-    "gemini-2.5-flash": (0.30, 2.50),
-}
-
 OVERRIDE_FILE = data_dir() / "prices.json"
+logger = logging.getLogger(__name__)
 
 
-def _table(provider) -> dict:
-    table = {model: pair for model, pair in PRICES.items()
-             if provider is None or provider == ("gemini" if model.startswith("gemini-") else "groq")}
-    try:  # prices an admin typed on the Providers page
-        from app.governance import providers
-        if provider:
-            table.update(providers.model_prices(provider))
-    except Exception:
-        pass
+def _resolve_price(provider, model, at):
+    # Keep the existing optional-provider Python API and prefix matching. Gateway
+    # calls always supply their actual provider ID. The repository lookup is exact.
+    provider = provider or ("gemini" if model.startswith("gemini-") else "groq")
+    init_db()
+    if OVERRIDE_FILE.exists():
+        try:
+            import_prices(OVERRIDE_FILE)
+        except (ValueError, OSError, GovernanceError) as exc:
+            logger.warning("Could not import prices.json (%s)", type(exc).__name__)
+    at = now() if at is None else at
     try:
-        if OVERRIDE_FILE.exists():
-            for name, pair in json.loads(OVERRIDE_FILE.read_text("utf-8")).items():
-                table[str(name).lower()] = (float(pair[0]), float(pair[1]))
-    except Exception:  # a broken override file must not break requests
-        pass
-    return table
+        return get_price(provider, model, at=at)
+    except PriceNotFound:
+        with get_conn() as conn:
+            instant = timestamp(at)
+            rows = conn.execute(
+                """SELECT model_name FROM model_pricing_versions WHERE provider_id=?
+                   AND effective_from<=? AND (effective_to IS NULL OR effective_to>?)""",
+                (provider, instant, instant),
+            ).fetchall()
+        matches = [row[0] for row in rows if model.startswith(row[0])]
+        if not matches:
+            raise
+        return get_price(provider, max(matches, key=len), at=at)
 
 
 def calculate_cost(model, prompt_tokens, completion_tokens, *, provider=None):
@@ -57,12 +57,12 @@ def calculate_cost(model, prompt_tokens, completion_tokens, *, provider=None):
     if not model or prompt_tokens is None or completion_tokens is None:
         return None
     name = str(model).lower()
-    table = _table(provider)
-    # longest matching prefix wins, so "gemini-3.8-flash-001" matches "gemini-3.8-flash"
-    matches = [k for k in table if name.startswith(k)]
-    if not matches:
+    # Imported rates become effective before capturing the request pricing time.
+    try:
+        price = _resolve_price(provider, name, None)
+    except PriceNotFound:
         return None
-    price_in, price_out = table[max(matches, key=len)]
+    price_in, price_out = price["input_price"], price["output_price"]
     cost = (Decimal(prompt_tokens) * Decimal(str(price_in))
             + Decimal(completion_tokens) * Decimal(str(price_out))) / Decimal(1_000_000)
     return float(round(cost, 8))
