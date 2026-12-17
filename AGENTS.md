@@ -1,6 +1,6 @@
 # AGENTS.md — YantGuard
 
-Status: DRAFT v0.2.2 — Last reviewed: 2026-12-16
+Status: DRAFT v0.3 — Last reviewed: 2026-12-18
 
 Read this file and `SPEC.md` before doing any work.
 If they conflict with each other or with a chat instruction, STOP and ask the Project Manager (PM).
@@ -155,7 +155,32 @@ Details are in `SPEC.md` section 3. In short:
 - `test` prices must never appear outside tests.
 - Any change to pricing logic needs PM approval and a test with known inputs and outputs.
 
-## 11. Boundaries
+## 11. Working efficiently (token budget)
+
+Goal: fewer tokens, same correctness and safety. Sections 5 and 9 always win over this section.
+
+**Reading** (allowed before approval, read-only per 5.1)
+- Search first, then read only the needed line range. No whole-directory reads "for context".
+  - macOS: `grep` or `git grep` (`rg` if installed)
+  - Windows (PowerShell): `Select-String` or `git grep` (`rg` if installed)
+- Avoid re-reading lines you already read unless the file changed. Never open `.env` or secret files.
+
+**Planning** (5.3)
+- Keep all 7 plan items. For small tasks (one file, no risky action) each item may be one line.
+
+**Acting** (after "Approve" only)
+- Batch independent commands in one step.
+- Run the narrowest relevant test first; run the full tests and lint once after your final edits (sections 3 and 13).
+- Smallest diff. No drive-by refactors, renames, or reformatting.
+
+**Reporting** (5.6)
+- Keep every 5.6 item, one line each. Reference `file:line` instead of pasting diffs, logs, or file contents.
+- Do not restate the task before doing it.
+
+**Asking**
+- If a gap could change behaviour, stop and ask one batched question with options (5.2). Only for gaps that cannot change behaviour, state the assumption in one line and continue.
+
+## 12. Boundaries
 
 **Always:** read `SPEC.md` first, follow section 5, run tests, report what changed and why.
 
@@ -163,7 +188,7 @@ Details are in `SPEC.md` section 3. In short:
 
 **Never:** invent requirements, decide a [PM DECISION], disable or delete tests to make them pass, force-push, rewrite history on shared branches, edit `AGENTS.md`/`SPEC.md` without the right role, claim tests pass without running them.
 
-## 12. Definition of done
+## 13. Definition of done
 
 - [ ] Meets the requirement in `SPEC.md`
 - [ ] Tests added or updated, and passing (command and result shown)
@@ -173,17 +198,18 @@ Details are in `SPEC.md` section 3. In short:
 - [ ] Docs updated if behaviour changed
 - [ ] PM approved
 
-## 13. Current priorities
+## 14. Current priorities
 
 1. Finalize `AGENTS.md` and `SPEC.md` (pricing section first).
 2. Fix reviewed code. Serious security findings come first.
 3. Build the pricing system per `SPEC.md` section 3.
 4. macOS desktop packaging and verification (`secret.key` permissions and `data/` paths on macOS).
 
-## 14. Change log
+## 15. Change log
 
 | Date | Change | By |
 | --- | --- | --- |
 | 2026-12-15 | v0.2: added approval protocol, file ownership, pricing rules | PM / Claude |
 | 2026-12-15 | v0.2.1: clarified platform status | PM / Claude |
 | 2026-12-16 | v0.2.2: filled tech stack, commands (including Ruff), docs ownership, CI status, and added Claude to team roles | PM / Antigravity |
+| 2026-12-18 | v0.3: added section 11 (working efficiently / token budget); renumbered old 11-14 to 12-15 | PM / Antigravity / Claude |
