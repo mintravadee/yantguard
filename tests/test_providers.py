@@ -447,6 +447,7 @@ def test_prices_are_provider_specific():
 @pytest.mark.parametrize("status, expected_calls", [(503, 2), (429, 1), (504, 1)])
 def test_groq_selective_retry(monkeypatch, status, expected_calls):
     from groq import APIStatusError
+
     from app.gateway import retry
 
     monkeypatch.setattr(retry, "RETRY_DELAY_MIN_SECONDS", 0)

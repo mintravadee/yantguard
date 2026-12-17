@@ -352,6 +352,7 @@ def _models_error(status) -> str:
 async def discover_models(body: DiscoverIn):
     """Check an API key and list the models it can use. Nothing is saved and the key is never returned."""
     import httpx
+
     from app.gateway import model_list
     from app.gateway.openai_compat import ProviderStatusError
     name = body.name.strip().lower()

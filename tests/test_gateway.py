@@ -7,9 +7,9 @@ from fastapi.testclient import TestClient
 from google.genai.errors import ClientError, ServerError
 from groq import APIConnectionError, APIStatusError, APITimeoutError
 
-from app.main import app
 from app.gateway import gemini_client, groq_client
 from app.governance.db import get_conn
+from app.main import app
 
 client = TestClient(app)
 URL = "/api/gateway/request"

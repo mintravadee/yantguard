@@ -6,7 +6,6 @@ or build YantGuard.exe with scripts\build_desktop.bat.
   YantGuard.exe --browser   use the normal web browser instead of the app window
 """
 import logging
-import os
 import socket
 import sys
 import threading
@@ -60,6 +59,7 @@ def pick_port(preferred: int = 8000) -> int:
 
 def start_server(port: int):
     import uvicorn
+
     from app.main import app
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None, log_level="warning")
     server = uvicorn.Server(config)

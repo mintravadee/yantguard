@@ -2,11 +2,10 @@ import asyncio
 
 import httpx
 import pytest
-
 from fastapi.testclient import TestClient
-from app.main import app
-from app.gateway import gemini_client
 
+from app.gateway import gemini_client
+from app.main import app
 
 SUCCESS = {
     "candidates": [{

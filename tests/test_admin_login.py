@@ -106,7 +106,8 @@ def test_login_is_rate_limited():
 
 def test_session_cookie_is_not_the_stored_token():
     admins.create_admin("boss", "correct horse")
-    c = new_client(); login(c)
+    c = new_client() 
+    login(c)
     token = c.cookies.get(routes.COOKIE)
     from app.governance.db import get_conn
     with get_conn() as conn:
@@ -116,7 +117,8 @@ def test_session_cookie_is_not_the_stored_token():
 
 def test_expired_session_is_refused():
     admins.create_admin("boss", "correct horse")
-    c = new_client(); login(c)
+    c = new_client() 
+    login(c)
     from app.governance.db import get_conn
     with get_conn() as conn:
         conn.execute("UPDATE admin_sessions SET expires_at = '2000-01-01T00:00:00.000Z'")
@@ -125,7 +127,8 @@ def test_expired_session_is_refused():
 
 def test_cross_site_post_is_refused():
     admins.create_admin("boss", "correct horse")
-    c = new_client(); login(c)
+    c = new_client() 
+    login(c)
     r = c.post(f"{API}/departments", json={"name": "Evil"}, headers={"Origin": "https://evil.example"})
     assert r.status_code == 403
     assert c.post(f"{API}/departments", json={"name": "Good"}, headers={"Origin": "http://testserver"}).status_code == 200
@@ -133,7 +136,8 @@ def test_cross_site_post_is_refused():
 
 def test_form_posts_are_refused():
     admins.create_admin("boss", "correct horse")
-    c = new_client(); login(c)
+    c = new_client() 
+    login(c)
     assert c.post(f"{API}/departments", data={"name": "X"}).status_code == 422  # JSON only
 
 
@@ -141,7 +145,8 @@ def test_form_posts_are_refused():
 def test_change_password_signs_out_other_sessions():
     admins.create_admin("boss", "correct horse")
     a, b = new_client(), new_client()
-    login(a); login(b)
+    login(a) 
+    login(b)
     r = a.post(f"{API}/password", json={"old_password": "correct horse", "new_password": "brand new pass"})
     assert r.status_code == 200
     assert a.get(f"{API}/summary").status_code == 200   # this session stays
@@ -152,7 +157,8 @@ def test_change_password_signs_out_other_sessions():
 
 def test_change_password_needs_the_old_one():
     admins.create_admin("boss", "correct horse")
-    c = new_client(); login(c)
+    c = new_client() 
+    login(c)
     r = c.post(f"{API}/password", json={"old_password": "wrong", "new_password": "brand new pass"})
     assert r.status_code == 400 and "wrong" in r.json()["detail"]
 
@@ -161,7 +167,8 @@ def test_change_password_needs_the_old_one():
 @pytest.fixture
 def admin():
     admins.create_admin("boss", "correct horse")
-    c = new_client(); login(c)
+    c = new_client() 
+    login(c)
     return c
 
 
@@ -217,7 +224,8 @@ def test_changes_made_in_the_dashboard_take_effect_in_the_gateway(admin, monkeyp
     admin.post(f"{API}/departments", json={"name": "Eng"})
     key = admin.post(f"{API}/users", json={"name": "alice", "department": "Eng"}).json()["key"]
     gw = TestClient(app)
-    call = lambda: gw.post("/api/gateway/request", json={"provider": "groq", "prompt": "hi"}, headers={"X-API-Key": key})
+    def call():
+        return gw.post("/api/gateway/request", json={"provider": "groq", "prompt": "hi"}, headers={"X-API-Key": key})
     assert call().status_code == 403                                   # nothing allowed yet
     admin.post(f"{API}/access", json={"department": "Eng", "provider": "groq", "allowed": True})
     assert call().status_code == 200
