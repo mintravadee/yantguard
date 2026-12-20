@@ -1,9 +1,9 @@
 # SPEC.md — YantGuard
 
-Status: DRAFT v0.2 — Last reviewed: 2026-12-16
+Status: DRAFT v0.2 — Last reviewed: 2026-12-20
 
-Only the PM or Antigravity may edit this file. Other agents propose changes in their report.
-Items marked **[PM DECISION]** are unresolved. Agents must not decide them.
+Requirements are owned by the Milestone Owner (Min), as defined in `AGENTS.md` section 1. Changes to this file follow `AGENTS.md` section 10.
+Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team decisions. AI agents must not decide them; they ask the user, and the team decides.
 
 ## 1. Overview
 
@@ -86,7 +86,7 @@ Rules:
 
 **PR-02 Token types & usage normalization.** The system requires `input` and `output` token pricing in v1 and standardizes `usage` across all providers: valid `0` token counts are preserved as `0`, whereas missing or invalid (`None`, negative, non-integer) counts are recorded as `None` (`unknown`).
 - Acceptance: invalid or missing `usage` never raises an unhandled exception or prevents audit logging; the request is logged with `cost = unknown`.
-- [PM DECISION REQUIRED] Is cached/reasoning token pricing in v1 or deferred? (If included, nested counts such as OpenAI `reasoning_tokens` must be subtracted from `completion_tokens` to prevent double-counting.)
+- Decided (section 4.1 #1): `cached` and `reasoning` token pricing is in v1 scope. Details are still being drafted. Nested counts such as OpenAI `reasoning_tokens` must be subtracted from `completion_tokens` to prevent double-counting.
 
 **PR-03 Price history & request-to-version link.** Prices are immutable and versioned (`version_id`, `effective_from`). A price change inserts a new version and never overwrites prior versions. Each logged request records the applied `version_id` per token type, reported `usage`, and calculated `cost`.
 - Acceptance: after a price change, historical `requests.cost_usd` values and their version explanations remain unchanged.
@@ -110,7 +110,7 @@ Rules:
 
 **PR-08 Cost calculation & storage.**
 - Cost = `(token_count * price_per_1M) / 1,000,000`, per token type, summed using `Decimal` (never floating point) and stored without float drift (exact decimal string or scaled integer).
-- Rounding rule: [PM DECISION REQUIRED] e.g. keep 6–8 decimal places internally, round to 2–4 for display.
+- Rounding rule (decided, section 4.1 #6): store 8 decimal places internally; display 4 decimal places.
 - Acceptance: for known inputs and expected outputs (section 3.7), the calculated cost matches `Decimal` arithmetic exactly.
 
 **PR-09 Estimated vs actual.** Every cost shown to users is labeled "estimated" unless it comes from provider billing data.
@@ -127,26 +127,28 @@ Rules:
 - Acceptance: when a fallback price is used, the UI shows a warning with the price date.
 - Acceptance: when a model has no price, usage is still recorded with token counts, and the cost shows "unknown".
 
-**PR-13 Currency.** [PM DECISION REQUIRED] Single currency (USD) in the first version, or multi-currency? Recommendation: USD only, with the currency stored on every record so it can be extended.
+**PR-13 Currency.** Decided (section 4.1 #7): USD only in v1. `currency` is stored on every record so it can be extended later.
 
 **PR-14 Budget governance & concurrency.**
 - Preserve existing pre-request budget validation and HTTP `429` blocking when `spent >= limit`.
 - **Unknown pricing / missing usage bypass risk:** Currently `COALESCE(SUM(cost_usd), 0)` treats unknown costs as `$0`.
-  - [PM DECISION REQUIRED] **Unknown pricing enforcement policy:** (A) Block requests to unpriced models for budgeted departments; (B) Allow and log with a `"budget incomplete"` warning. *Recommendation:* (A) block when a budget is active, to prevent silent bypass. *Trade-off:* blocks new models until an Admin sets a price.
+  - **Unknown pricing enforcement policy (decided, section 4.1 #8):** block requests to any model that has no price, in every department. An unknown cost is never counted as free ($0). *Trade-off:* a new model is blocked until an Admin sets its price.
 - **Concurrent request risk:** Non-atomic check-then-act allows parallel requests to exceed remaining budget.
-  - [PM DECISION REQUIRED] **Concurrent budget enforcement strategy:** (A) Per-department async lock / in-flight reservation; (B) Best-effort post-request accounting. *Recommendation:* (A) per-department lock for v1. *Trade-off:* serializes concurrent requests within the same department.
+  - **Concurrent budget enforcement strategy (decided, section 4.1 #9):** best-effort post-request accounting in v1 (no lock). Spending may exceed the limit by at most the cost of requests already in flight; the next request after `spent >= limit` is blocked. Reservation is revisited after v1.
 - **Validation failure risk:** Currently `budget_status()` exceptions fail open (`budget = None`).
-  - [PM DECISION REQUIRED] **Budget validation failure policy:** (A) Fail closed (HTTP `503`) for budgeted departments; (B) Fail open with alert. *Recommendation:* (A) fail closed when DB/budget check errors. *Trade-off:* brief outage if SQLite is locked/corrupted, vs. unlimited unbudgeted spend.
-- Acceptance: concurrent requests under a remaining budget cannot exceed `limit` (if Strategy A is chosen), and simulated `budget_status()` errors follow the approved failure policy.
+  - **Budget validation failure policy (decided, section 4.1 #10):** fail closed (HTTP `503`) for departments with an active budget when the budget check errors. Departments without a budget are unaffected. *Trade-off:* brief outage if SQLite is locked or corrupted.
+- Acceptance: a request to a model with no price is blocked and never logged as $0 cost.
+- Acceptance: once `spent >= limit`, the next request is blocked with HTTP `429`.
+- Acceptance: a simulated `budget_status()` error returns HTTP `503` for a department with an active budget.
 
 ### 3.5 Pre-request token estimates (optional)
 
 Estimating tokens before a request is not exact. Only OpenAI-family tokenizers are reliable with a matching local tokenizer. For other providers it is a rough estimate.
 - Any pre-request figure must be labeled "estimated".
 - Final cost always uses the provider's reported `usage`.
-- [PM DECISION] Is pre-request blocking or warning by cost in scope?
+- Decided (section 4.1 #4): no pre-request cost blocking or warning in v1. The existing budget check (HTTP `429` when `spent >= limit`) stays.
 
-### 3.6 Reference sources (for the PM and Antigravity)
+### 3.6 Reference sources (responsible: the team, Min and Jin)
 
 - OpenRouter public models list, and the LiteLLM community price file, are candidate reference sources.
 - They are third-party data. They can lag behind official pricing or differ from direct provider billing.
@@ -167,13 +169,30 @@ Estimating tokens before a request is not exact. Only OpenAI-family tokenizers a
 
 ## 4. Open questions (all [PM DECISION])
 
-1. Cached/reasoning token pricing in the first version?
+1. Cached/reasoning token pricing in the first version? (Decided, see 4.1 #1)
 2. Manual sync only, or scheduled sync too?
-3. Rounding and decimal places?
-4. Single currency or multi-currency?
+3. Rounding and decimal places? (Decided, see 4.1 #6)
+4. Single currency or multi-currency? (Decided, see 4.1 #7)
 5. Track subscription/quota usage in the first version?
-6. Pre-request cost blocking or warning in scope?
+6. Pre-request cost blocking or warning in scope? (Decided, see 4.1 #4)
 7. Which roles besides Admin may view or edit prices?
+
+### 4.1 v1 decision proposals (pending team decision)
+
+Proposals only. Nothing here is decided until the team marks it "Decided" and updates the matching requirement.
+
+| # | Decision | Where | Proposal for v1 | Status |
+| --- | --- | --- | --- | --- |
+| 1 | Cached/reasoning token pricing | PR-02 | Include `cached` and `reasoning` token pricing in v1, in addition to `input` and `output`. Details are still being drafted (nested counts such as `reasoning_tokens` must not be double-counted, see PR-02). | Decided |
+| 2 | Manual or scheduled reference sync | PR-06 | Manual sync button only. | Pending |
+| 3 | Track subscription/quota usage | PR-11 | Defer. v1 tracks API cost only. | Pending |
+| 4 | Pre-request cost blocking or warning | 3.5 | Defer. Keep the existing budget check (HTTP `429` when `spent >= limit`). | Decided |
+| 5 | Roles besides Admin for prices | Section 4 | Defer. Admin only views and edits prices. | Pending |
+| 6 | Rounding and decimal places | PR-08 | Store 8 decimal places; display 4. | Decided |
+| 7 | Currency | PR-13 | USD only; store `currency` on every record. | Decided |
+| 8 | Unknown pricing enforcement | PR-14 | (A) Block requests to any model that has no price, in every department. An unknown cost is never counted as free ($0). | Decided |
+| 9 | Concurrent budget enforcement | PR-14 | (B) Best-effort post-request accounting. v1 may exceed the limit by at most the cost of requests already in flight; revisit reservation after v1. | Decided |
+| 10 | Budget validation failure | PR-14 | (A) Fail closed (HTTP `503`) for departments with an active budget; departments without a budget are unaffected. | Decided |
 
 ## 5. Change log
 
@@ -181,3 +200,4 @@ Estimating tokens before a request is not exact. Only OpenAI-family tokenizers a
 | --- | --- | --- |
 | 2026-12-15 | Initial draft with overview and scope filled in | PM / Antigravity |
 | 2026-12-16 | v0.2: added current implementation status, versioning/audit links, token normalization, and budget/concurrency PM decisions | PM / Antigravity |
+| 2026-12-20 | v0.2 update: align ownership and edit policy with `AGENTS.md` v0.4 (team decides; no per-agent roles); add v1 decision table (section 4.1); decided #1, #4, #6, #7, #8, #9, #10 and updated PR-02, PR-08, PR-13, PR-14, section 3.5 | Min |

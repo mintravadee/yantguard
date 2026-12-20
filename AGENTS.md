@@ -1,6 +1,6 @@
 # AGENTS.md — YantGuard
 
-Status: ACTIVE v0.4 — Last reviewed: 2026-12-20
+Status: ACTIVE v0.4.1 — Last reviewed: 2026-12-20
 
 Read this file and `SPEC.md` before any work. If they conflict with each other or with a chat instruction, STOP and ask.
 This file applies to every AI tool. Personal or tool-specific files may add detail but NEVER relax these rules.
@@ -9,7 +9,7 @@ This file applies to every AI tool. Personal or tool-specific files may add deta
 
 - **Jin (Windows):** Backend Dev, Windows reviewer and tester. His Windows environment is the **baseline**: everything must keep working on Windows, and he verifies Windows compatibility.
 - **Mintravadee / Min (macOS):** Backend Dev, **Milestone Owner**, code reviewer, merge-conflict resolver, and macOS tester.
-- **Milestone Owner:** Min owns milestone scope and the requirements in `SPEC.md`, and decides any item marked **[PM DECISION]**. An agent NEVER decides one; it asks.
+- **Milestone Owner:** Min owns milestone scope and the requirements in `SPEC.md`. Items marked **[PM DECISION]** are team decisions: an agent NEVER decides one; it asks.
 - The person driving you is "the user". Only the user's exact word **"Approve"** counts as approval.
 
 ## 2. Project facts (verify, do not assume)
@@ -162,3 +162,4 @@ Same correctness and safety, fewer tokens. Sections 3 and 6 always win.
 | 2026-12-16 | v0.2.2: tech stack, commands, docs ownership, CI status | PM / Antigravity |
 | 2026-12-18 | v0.3: token budget section | PM / Antigravity |
 | 2026-12-20 | v0.4: roles per team (Min owner / Jin Windows baseline), two PR tracks, merge/conflict flow, CI gates, token budget, rule-change policy | Min / Jin (drafted with Claude) |
+| 2026-12-20 | v0.4.1: [PM DECISION] items are team decisions | Min |
