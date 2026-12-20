@@ -8,14 +8,14 @@ if (-not (Test-Path ".venv")) {
 }
 $py = ".\.venv\Scripts\python.exe"
 
-# Install packages only the first time, or when requirements-windows.txt changes.
+# Install packages only the first time, or when requirements\base.txt changes.
 $marker = ".venv\.deps-installed"
-$needInstall = (-not (Test-Path $marker)) -or ((Get-Item $marker).LastWriteTime -lt (Get-Item "requirements-windows.txt").LastWriteTime)
+$needInstall = (-not (Test-Path $marker)) -or ((Get-Item $marker).LastWriteTime -lt (Get-Item "requirements\base.txt").LastWriteTime)
 
 if ($needInstall) {
     Write-Host "Installing requirements (first run takes a few minutes) ..."
     & $py -m pip install --upgrade pip
-    & $py -m pip install -r requirements-windows.txt
+    & $py -m pip install -r requirements\base.txt
     if ($LASTEXITCODE -ne 0) {
         Write-Host "pip failed. Copy the last 15 lines above and send them to Claude."
         exit 1
