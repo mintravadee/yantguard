@@ -3,16 +3,16 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.responses import PlainTextResponse
 from fastapi.openapi.utils import get_openapi
+from fastapi.responses import PlainTextResponse
 
 from app.dashboard.routes import api as dashboard_api
 from app.dashboard.routes import router as dashboard_router
 from app.gateway import gemini_client
 from app.gateway.routes import router as gateway_router
-from app.userapp.routes import router as user_router
 from app.governance.db import init_db
 from app.governance.request_log import GATEWAY_PATH, RequestLogMiddleware
+from app.userapp.routes import router as user_router
 
 
 @asynccontextmanager

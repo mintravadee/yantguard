@@ -144,6 +144,7 @@ def test_wrong_password_and_unknown_email_look_the_same():
 def test_tokens_are_not_stored_in_clear_and_passwords_are_hashed():
     import sqlite3
     from contextlib import closing
+
     from app.governance.db import db_path
     approved()
     token = sign_in().json()["token"]
@@ -163,6 +164,7 @@ def test_logout_ends_the_session():
 def test_expired_session_is_refused():
     import sqlite3
     from contextlib import closing
+
     from app.governance.db import db_path
     approved()
     h = {"X-API-Key": sign_in().json()["token"]}
