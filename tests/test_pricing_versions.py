@@ -126,7 +126,7 @@ def test_scoped_import_is_idempotent_and_preserves_manual_changes(tmp_path):
     create()
     create(provider_id="second")
     path = tmp_path / "prices.json"
-    path.write_text('{"test-provider":{"test-model":["7.1234567890123456789", "8"]}}')
+    path.write_text('{"test-provider":{"test-model":["7.1234567890123456789", "8"]}}', encoding="utf-8")
     import_prices(path)
     import_prices(path)
     assert len(versions.list_versions("test-provider", "test-model")) == 2
@@ -141,14 +141,14 @@ def test_scoped_import_is_idempotent_and_preserves_manual_changes(tmp_path):
 def test_import_same_rate_does_not_create_version(tmp_path):
     create(input_price="1")
     path = tmp_path / "prices.json"
-    path.write_text('{"test-provider":{"test-model":[1,2]}}')
+    path.write_text('{"test-provider":{"test-model":[1,2]}}', encoding="utf-8")
     import_prices(path)
     assert len(versions.list_versions("test-provider", "test-model")) == 1
 
 
 def test_invalid_import_rolls_back_all_entries(tmp_path):
     path = tmp_path / "prices.json"
-    path.write_text('{"test-provider":{"valid":[1,2],"invalid":[-1,2]}}')
+    path.write_text('{"test-provider":{"valid":[1,2],"invalid":[-1,2]}}', encoding="utf-8")
     with pytest.raises(GovernanceError):
         import_prices(path)
     assert versions.list_versions("test-provider", "valid") == []
@@ -167,7 +167,7 @@ def test_provider_save_keeps_history_when_model_changes_and_reads_service():
 def test_legacy_import_mapping_is_explicit(tmp_path, caplog):
     providers.save_provider("local", base_url="http://localhost/v1", model="test-model")
     path = tmp_path / "prices.json"
-    path.write_text('{"test-model":[1,2]}')
+    path.write_text('{"test-model":[1,2]}', encoding="utf-8")
     import_prices(path)
     for provider in ("local", "gemini", "groq"):
         assert versions.get_price(provider, "test-model")["source"] == "prices_json"
@@ -193,9 +193,9 @@ def test_concurrent_creation_allocates_distinct_versions():
 
 def test_changed_import_creates_next_version_and_keeps_previous(tmp_path):
     path = tmp_path / "prices.json"
-    path.write_text('{"test-provider":{"test-model":[1,2]}}')
+    path.write_text('{"test-provider":{"test-model":[1,2]}}', encoding="utf-8")
     import_prices(path)
-    path.write_text('{"test-provider":{"test-model":[3,4]}}')
+    path.write_text('{"test-provider":{"test-model":[3,4]}}', encoding="utf-8")
     import_prices(path)
     history = versions.list_versions("test-provider", "test-model")
     assert [row["input_price"] for row in history] == [3, 1]

@@ -29,10 +29,10 @@ def test_prefix_match_and_unknown_model():
 
 def test_override_file(tmp_path, monkeypatch):
     f = tmp_path / "prices.json"
-    f.write_text('{"my-model": [1.0, 2.0]}')
+    f.write_text('{"my-model": [1.0, 2.0]}', encoding="utf-8")
     monkeypatch.setattr(pricing, "OVERRIDE_FILE", f)
     assert pricing.calculate_cost("my-model", 1_000_000, 1_000_000) == 3.0
-    f.write_text("not json")  # broken file must not crash
+    f.write_text("not json", encoding="utf-8")  # broken file must not crash
     assert pricing.calculate_cost("openai/gpt-oss-20b", 1_000_000, 0) == 0.075
 
 

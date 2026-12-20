@@ -57,7 +57,7 @@ def test_server_starts_and_serves_dashboard():
 
 def test_env_file_is_loaded(monkeypatch, tmp_path):
     d = load_desktop()
-    (tmp_path / ".env").write_text("YG_TEST_SETTING=hello\n")
+    (tmp_path / ".env").write_text("YG_TEST_SETTING=hello\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("YG_TEST_SETTING", raising=False)
     d.load_env()
