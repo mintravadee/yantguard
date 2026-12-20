@@ -17,7 +17,7 @@ def setup(monkeypatch):
     routes._fails.clear()
 
     def fake(name):
-        async def generate(prompt):
+        async def generate(prompt, *, deadline=None):
             return {"provider": name, "model": "m", "answer": "hi there",
                     "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7}}
         return generate
