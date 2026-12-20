@@ -115,6 +115,30 @@ CREATE TABLE IF NOT EXISTS admin_log (
     detail     TEXT
 );
 
+-- v0.3.0: employees sign in with email + password (salted PBKDF2 hash). A sign-up waits here until an
+-- admin approves it and picks the department; then it becomes a users row plus a user_logins row.
+CREATE TABLE IF NOT EXISTS signups (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name          TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'rejected')),
+    created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE TABLE IF NOT EXISTS user_logins (
+    user_id       INTEGER PRIMARY KEY REFERENCES users (id),
+    email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+-- A sign-in session. The token (ygs_...) works in the X-API-Key header like an API key but expires.
+CREATE TABLE IF NOT EXISTS user_sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users (id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    expires_at TEXT NOT NULL
+);
+
 -- v0.2: AI providers the company uses. API keys are stored encrypted, never in plain text.
 CREATE TABLE IF NOT EXISTS providers (
     name        TEXT PRIMARY KEY,

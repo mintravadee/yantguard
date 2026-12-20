@@ -8,28 +8,17 @@ if (-not (Test-Path ".venv")) {
 }
 $py = ".\.venv\Scripts\python.exe"
 
-# Install packages only the first time, or when requirements.txt changes.
+# Install packages only the first time, or when requirements-windows.txt changes.
 $marker = ".venv\.deps-installed"
-$needInstall = (-not (Test-Path $marker)) -or ((Get-Item $marker).LastWriteTime -lt (Get-Item "requirements.txt").LastWriteTime)
+$needInstall = (-not (Test-Path $marker)) -or ((Get-Item $marker).LastWriteTime -lt (Get-Item "requirements-windows.txt").LastWriteTime)
 
 if ($needInstall) {
     Write-Host "Installing requirements (first run takes a few minutes) ..."
     & $py -m pip install --upgrade pip
-    # Min's pins come from another machine: skip uvloop/httptools (not for Windows) and relax click.
-    $tmp = Join-Path $env:TEMP "yantguard-requirements-win.txt"
-    Get-Content "requirements.txt" |
-        Where-Object { $_ -notmatch '^(uvloop|httptools)==' } |
-        ForEach-Object { $_ -replace '^click==.*$', 'click>=8.2.1' } |
-        Set-Content $tmp -Encoding ascii
-    & $py -m pip install -r $tmp
+    & $py -m pip install -r requirements-windows.txt
     if ($LASTEXITCODE -ne 0) {
-        Write-Host ""
-        Write-Host "Pinned install failed. Installing the core packages without pins instead ..."
-        & $py -m pip install fastapi "uvicorn[standard]" python-dotenv google-genai groq httpx pydantic python-multipart pytest
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "pip failed again. Copy the last 15 lines above and send them to Claude."
-            exit 1
-        }
+        Write-Host "pip failed. Copy the last 15 lines above and send them to Claude."
+        exit 1
     }
     New-Item -ItemType File -Path $marker -Force | Out-Null
 } else {

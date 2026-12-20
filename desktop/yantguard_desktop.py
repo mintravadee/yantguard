@@ -1,9 +1,16 @@
-r"""Yant Guard desktop app: starts the gateway in the background and shows the
-dashboard in its own window (pywebview). Run from source with scripts\run_desktop.bat,
-or build YantGuard.exe with scripts\build_desktop.bat.
+r"""Yant Guard (administrator) and YantChat (employees): one program, two names.
+
+YantGuard.exe starts the gateway in the background and shows the dashboard in its own window (pywebview).
+YantChat.exe is the same program started as user mode only: it never starts a server, it connects to the
+company server (address from --server, the remembered address, or server.txt next to the program).
+Run from source with scripts\run_desktop.bat, or build both with scripts\build_desktop.bat.
 
   YantGuard.exe --admin     opens the admin menu (users, keys, budgets, security rules)
   YantGuard.exe --browser   use the normal web browser instead of the app window
+  YantGuard.exe --user      user mode: the page where employees ask AI with their API key
+  YantGuard.exe --user --server http://it-pc:8000
+                            user mode against the company server (the address is remembered)
+  YantGuard.exe --share     admin computer: also let other computers on the network reach /app
 """
 import logging
 import os
@@ -13,13 +20,17 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlparse
 
 # Make "import app" work when started from source (desktop/ is not the repo root).
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.paths import app_home, data_dir, is_frozen  # noqa: E402
 
-TITLE = "Yant Guard"
+TITLE = "Yant Guard"          # the admin app; user mode switches this to CHAT_TITLE
+CHAT_TITLE = "YantChat"       # the employees' app
+# The server's user page (/app) answers only requests that carry this word in the User-Agent.
+USER_AGENT = "YantGuardDesktop/0.3.0"
 
 
 def setup_logging() -> Path:
@@ -34,7 +45,7 @@ def setup_logging() -> Path:
 
 
 def load_env() -> None:
-    """Read provider keys from .env next to the app, in the data folder, or in the repo."""
+    """Read settings (not API keys) from .env next to the app, in the data folder, or in the repo."""
     from dotenv import load_dotenv
     candidates = [Path.cwd() / ".env", data_dir() / ".env", app_home() / ".env"]
     if is_frozen():
@@ -44,7 +55,7 @@ def load_env() -> None:
             load_dotenv(path)
             logging.info("Loaded settings from %s", path)
             return
-    logging.warning("No .env found. Put GEMINI_API_KEY / GROQ_API_KEY in %s", data_dir() / ".env")
+    logging.info("No .env found (optional). API keys are added in the dashboard, under Manage > AI providers.")
 
 
 def pick_port(preferred: int = 8000) -> int:
@@ -58,20 +69,75 @@ def pick_port(preferred: int = 8000) -> int:
     raise RuntimeError("No free network port.")
 
 
-def start_server(port: int):
+def start_server(port: int, host: str = "127.0.0.1"):
     import uvicorn
     from app.main import app
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None, log_level="warning")
+    config = uvicorn.Config(app, host=host, port=port, log_config=None, log_level="warning")
     server = uvicorn.Server(config)
     threading.Thread(target=server.run, name="yantguard-server", daemon=True).start()
     return server
 
 
-def wait_until_ready(port: int, timeout: float = 30.0) -> bool:
+# ---------------------------------------------------------------- user mode: which server to use
+def server_file() -> Path:
+    return data_dir() / "server.txt"
+
+
+def clean_server_url(text) -> "str | None":
+    """'http://it-pc:8000/' -> 'http://it-pc:8000'. Only an address, no path, login or query."""
+    try:
+        parts = urlparse((text or "").strip())
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+            return None
+        if parts.path not in ("", "/") or parts.query or parts.fragment:
+            return None
+        return f"{parts.scheme}://{parts.netloc}"
+    except ValueError:
+        return None
+
+
+def is_chat_app() -> bool:
+    """True when started as YantChat.exe: the employees' app, always user mode against the company server."""
+    return is_frozen() and Path(sys.executable).stem.lower() == "yantchat"
+
+
+def shipped_server_file() -> Path:
+    """server.txt next to the program: the admin can put the company address there before handing the app out."""
+    return (Path(sys.executable).parent if is_frozen() else app_home()) / "server.txt"
+
+
+def saved_server() -> "str | None":
+    for path in (server_file(), shipped_server_file()):
+        try:
+            url = clean_server_url(path.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        if url:
+            return url
+    return None
+
+
+def save_server(url: str) -> None:
+    data_dir().mkdir(parents=True, exist_ok=True)
+    server_file().write_text(url + "\n", encoding="utf-8")
+
+
+def lan_address(port: int) -> str:
+    """The address other computers on the network can use (best guess)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))     # no packet is sent
+            return f"http://{s.getsockname()[0]}:{port}"
+    except OSError:
+        return f"http://{socket.gethostname()}:{port}"
+
+
+def wait_until_ready(port: int, timeout: float = 30.0, base: "str | None" = None) -> bool:
+    base = base or f"http://127.0.0.1:{port}"
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1) as r:
+            with urllib.request.urlopen(f"{base}/health", timeout=1) as r:
                 if r.status == 200:
                     return True
         except Exception:
@@ -98,6 +164,14 @@ def show_error(message: str) -> None:
         print(message, file=sys.stderr)
 
 
+def option(argv, name):
+    """The value after --name, or None."""
+    if name in argv:
+        i = argv.index(name)
+        return argv[i + 1] if i + 1 < len(argv) else ""
+    return None
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if "--admin" in argv:
@@ -110,33 +184,92 @@ def main(argv=None) -> int:
         return code
 
     log_file = setup_logging()
-    load_env()
-    port = pick_port()
-    server = start_server(port)
-    if not wait_until_ready(port):
-        show_error(f"The Yant Guard server did not start. Details: {log_file}")
-        return 1
-    url = f"http://127.0.0.1:{port}/dashboard"
-    logging.info("Server ready at %s", url)
+    user_mode = "--user" in argv or is_chat_app()
+    if user_mode:
+        global TITLE
+        TITLE = CHAT_TITLE
+    share = "--share" in argv
+    remote = None
+    if user_mode:
+        given = option(argv, "--server")
+        if given is not None:
+            remote = clean_server_url(given)
+            if remote is None:
+                show_error("The server address is not valid. Use a form like http://it-pc:8000")
+                return 1
+            save_server(remote)
+        else:
+            remote = saved_server()
+
+    if is_chat_app() and not remote:
+        # TEMPORARY (same-computer use): with no company address, YantChat talks to the Yant Guard server that
+        # is running on THIS computer (YantGuard.exe must be open). TODO: when employees use their own computers,
+        # drop this fallback and require server.txt / --server again (or add a proper first-run "server address" screen).
+        if wait_until_ready(8000, timeout=3):
+            remote = "http://127.0.0.1:8000"
+        else:
+            show_error("YantChat needs the Yant Guard server.\n"
+                       "Open YantGuard.exe on this computer first, then start YantChat again.\n"
+                       "(On another computer, put the server address in server.txt next to YantChat.exe.)")
+            return 1
+
+    server = None
+    if remote:                      # user mode against the company server: nothing is started here
+        if not wait_until_ready(0, timeout=8, base=remote):
+            show_error(f"Could not reach the company server at {remote}.\n"
+                       "Check that the server computer is on and that you are on the company network.")
+            return 1
+        url = f"{remote}/app"
+    else:
+        load_env()
+        if user_mode and "--browser" in argv:
+            os.environ["YANTGUARD_APP_ONLY"] = "false"   # this local server only: you asked for a browser
+        host = "127.0.0.1"
+        if share:
+            if os.getenv("YANTGUARD_REQUIRE_KEY", "true").strip().lower() in ("0", "false", "no"):
+                show_error("Sharing needs API keys. Remove YANTGUARD_REQUIRE_KEY=false from .env first.")
+                return 1
+            host = "0.0.0.0"
+            os.environ["YANTGUARD_SHARE"] = "1"      # the admin dashboard then answers this computer only
+        port = pick_port(8000)
+        if share and port != 8000:
+            show_error("Port 8000 is in use, so other computers could not find the server. Close the other program.")
+            return 1
+        server = start_server(port, host)
+        if not wait_until_ready(port):
+            show_error(f"The Yant Guard server did not start. Details: {log_file}")
+            return 1
+        url = f"http://127.0.0.1:{port}/{'app' if user_mode else 'dashboard'}"
+        if share:
+            logging.info("Shared with the network at %s/app", lan_address(port))
+            print(f"Employees can use YantChat with the server address {lan_address(port)}")
+    logging.info("Ready at %s", url)
 
     try:
         if "--browser" in argv:
             raise ImportError("--browser requested")
         import webview
         webview.create_window(TITLE, url, width=1280, height=840, min_size=(900, 600))
-        webview.start()  # returns when the window is closed
+        webview.start(user_agent=USER_AGENT)  # returns when the window is closed
     except Exception as exc:
+        if user_mode and (remote or "--browser" not in argv):   # employees chat in the app window only
+            if server is not None:
+                server.should_exit = True
+            show_error(f"The {TITLE} window could not open ({exc}).\n"
+                       "Install the Microsoft Edge WebView2 runtime or ask your administrator.")
+            return 1
         logging.warning("App window not available (%s). Opening the browser instead.", exc)
         import webbrowser
         webbrowser.open(url)
-        print(f"Yant Guard is running at {url}. Press Ctrl+C to stop.")
+        print(f"{TITLE} is running at {url}. Press Ctrl+C to stop.")
         try:
             while True:
                 time.sleep(1)
         except KeyboardInterrupt:
             pass
-    server.should_exit = True
-    time.sleep(0.5)
+    if server is not None:
+        server.should_exit = True
+        time.sleep(0.5)
     return 0
 
 

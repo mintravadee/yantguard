@@ -24,3 +24,9 @@ def fast_password_hashing(monkeypatch):
 def env_keys_allowed_in_tests(monkeypatch):
     """The app ignores GEMINI_API_KEY / GROQ_API_KEY from .env; most older tests still set them."""
     monkeypatch.setenv("YANTGUARD_ALLOW_ENV_KEYS", "true")
+
+
+@pytest.fixture(autouse=True)
+def browser_allowed_in_most_tests(monkeypatch):
+    """The user page answers only the desktop app. Tests of that gate turn it back on."""
+    monkeypatch.setenv("YANTGUARD_APP_ONLY", "false")

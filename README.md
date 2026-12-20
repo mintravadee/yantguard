@@ -29,7 +29,8 @@ yantguard/
 ├── docs/                 Architecture and design notes
 ├── data/                 Local SQLite database (ignored by Git)
 ├── .env.example          Template for local settings
-└── requirements.txt
+├── requirements.txt      Min's pinned list (Linux)
+└── requirements-windows.txt  Packages for Windows (used by run_gateway.bat)
 ```
 
 ## Quick start (Windows)
@@ -68,7 +69,7 @@ Restart the server after changing `.env` (Uvicorn `--reload` does not reload it)
 
 ```sh
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-windows.txt   # Windows (Linux/Mac: requirements.txt)
 cp .env.example .env            # then add your keys
 python -m uvicorn app.main:app --reload
 python scripts/admin_menu.py    # admin menu

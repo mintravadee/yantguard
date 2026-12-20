@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app.governance import admins, analytics, budgets, providers, security, users
+from app.governance import accounts, admins, analytics, budgets, providers, security, users
 from app.governance.users import GovernanceError
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -258,6 +258,7 @@ def manage_overview():
         "departments": [{"name": n, "providers": perms[n], "budget": status[n]["limit"],
                          "spent": status[n]["spent"], "state": status[n]["state"]} for n in perms],
         "users": users.list_users(),
+        "signups": accounts.list_signups(),
         "rules": security.get_rule_actions(),
         "actions": admins.recent_actions(20),
     }
@@ -276,6 +277,40 @@ def add_user(body: UserIn, admin: dict = Depends(current_admin)):
         return users.create_api_key(body.name.strip())
     key = _run(admin, "added user", f"{body.name.strip()} ({body.department})", make)
     return {"ok": True, "user": body.name.strip(), "key": key}
+
+
+class ApproveIn(BaseModel):
+    department: str = Field(max_length=100)
+
+
+class LoginSetIn(BaseModel):
+    email: str = Field(max_length=300)
+    password: str = Field(max_length=300)
+
+
+@protected.post("/signups/{signup_id}/approve")
+def approve_signup(signup_id: int, body: ApproveIn, admin: dict = Depends(current_admin)):
+    name = _run(admin, "approved sign-up", f"#{signup_id} -> {body.department}",
+                lambda: accounts.approve_signup(signup_id, body.department))
+    return {"ok": True, "user": name}
+
+
+@protected.post("/signups/{signup_id}/reject")
+def reject_signup(signup_id: int, admin: dict = Depends(current_admin)):
+    email = _run(admin, "rejected sign-up", f"#{signup_id}", lambda: accounts.reject_signup(signup_id))
+    return {"ok": True, "email": email}
+
+
+@protected.post("/users/{name}/login")
+def set_user_login(name: str, body: LoginSetIn, admin: dict = Depends(current_admin)):
+    _run(admin, "set login", name, lambda: accounts.set_login(name, body.email, body.password))
+    return {"ok": True}
+
+
+@protected.post("/users/{name}/login/remove")
+def remove_user_login(name: str, admin: dict = Depends(current_admin)):
+    _run(admin, "removed login", name, lambda: accounts.remove_login(name))
+    return {"ok": True}
 
 
 @protected.post("/users/{name}/keys")

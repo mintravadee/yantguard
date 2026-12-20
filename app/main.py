@@ -1,10 +1,13 @@
 
+import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import PlainTextResponse
 from fastapi.openapi.utils import get_openapi
 from app.dashboard.routes import api as dashboard_api, router as dashboard_router
 from app.gateway.routes import router as gateway_router
+from app.userapp.routes import router as user_router
 from app.governance.db import init_db
 from app.governance.request_log import GATEWAY_PATH, RequestLogMiddleware
 
@@ -18,14 +21,31 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="YantGuard Security Orchestrator",
     description="AI Gateway for Gemini and Groq",
-    version="0.2.1",
+    version="0.3.0",
     lifespan=lifespan,
 )
 
 app.add_middleware(RequestLogMiddleware)
+
+LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+@app.middleware("http")
+async def admin_stays_on_this_computer(request: Request, call_next):
+    """When the server is shared with the network (YANTGUARD_SHARE=1), the admin dashboard and
+    its API answer only the computer that runs Yant Guard. Other computers get /app and the gateway."""
+    if os.getenv("YANTGUARD_SHARE") and request.url.path.startswith("/dashboard"):
+        host = request.client.host if request.client else ""
+        if host not in LOOPBACK:
+            return PlainTextResponse("The admin dashboard can only be opened on the computer that runs "
+                                     "Yant Guard.", status_code=403)
+    return await call_next(request)
+
+
 app.include_router(gateway_router)
 app.include_router(dashboard_router)
 app.include_router(dashboard_api)
+app.include_router(user_router)
 
 
 def custom_openapi():
