@@ -10,6 +10,7 @@
 <header class="top">
   <h1>🛡️ Yant Guard</h1>
   <div class="controls">
+    <a href="/app" target="_blank" rel="noopener">User page</a>
     <label>Period
       <select id="days">
         <option value="7">Last 7 days</option>
@@ -129,12 +130,25 @@
       <button type="submit">Add department</button>
     </form>
 
+    <h3>Sign-up requests</h3>
+    <p class="muted note">Employees ask for an account in the user app. Choose a department and press Approve; they can then sign in with their email.</p>
+    <div id="m-signups"></div>
+
     <h3>Users and API keys</h3>
     <div id="m-users"></div>
     <form id="form-user" class="row-form">
       <label>New user <input id="new-user" type="text" maxlength="60" required></label>
       <label>Department <select id="new-user-dept" required></select></label>
       <button type="submit">Add user and create key</button>
+    </form>
+
+    <h3>Email login for an existing user</h3>
+    <p class="muted note">Gives a user an email and a password for the user app, or resets them (their open sessions end). Tell them the password in person and ask them to keep it private.</p>
+    <form id="form-login-set" class="row-form">
+      <label>User <select id="ls-user" required></select></label>
+      <label>Email <input id="ls-email" type="email" maxlength="254" required></label>
+      <label>Password (8+ characters) <input id="ls-password" type="password" minlength="8" maxlength="200" autocomplete="new-password" required></label>
+      <button type="submit">Save login</button>
     </form>
 
     <h3>Security filter rules</h3>

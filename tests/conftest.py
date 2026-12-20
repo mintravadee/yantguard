@@ -60,3 +60,9 @@ def admin(clean):
     c = TestClient(app, client=("127.0.0.1", 50000))
     assert c.post(f"{API}/setup", json={"username": "boss", "password": "correct horse"}).status_code == 200
     return c
+
+
+@pytest.fixture(autouse=True)
+def browser_allowed_in_most_tests(monkeypatch):
+    """The user page answers only the desktop app. Tests of that gate turn it back on."""
+    monkeypatch.setenv("YANTGUARD_APP_ONLY", "false")

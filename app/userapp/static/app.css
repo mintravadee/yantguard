@@ -1,0 +1,24 @@
+textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); color: var(--text); resize: vertical; }
+#app label { display: block; color: var(--text-2); }
+#app .row-form label { display: block; }
+#app input[type=text] { width: 100%; font: inherit; padding: 5px 10px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--page); color: var(--text); }
+.state-bad { color: var(--bad); }
+.state-ok { color: var(--ok); }
+[hidden] { display: none !important; }
+
+.chat-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; justify-content: space-between; }
+.chat-head .controls label { display: block; }
+.messages { display: flex; flex-direction: column; gap: 10px; min-height: 160px; max-height: 55vh; overflow-y: auto;
+  padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.messages:empty::before { content: "Say hello to start a chat."; color: var(--muted); }
+.bubble { max-width: 82%; padding: 9px 13px; border-radius: 12px; white-space: pre-wrap; word-break: break-word; }
+.bubble.me { align-self: flex-end; background: var(--s1); color: #fff; border-bottom-right-radius: 3px; }
+.bubble.ai { align-self: flex-start; background: var(--page); border: 1px solid var(--line); border-bottom-left-radius: 3px; }
+.bubble.wait { color: var(--muted); font-style: italic; }
+.bubble.fail { border-color: var(--bad); color: var(--bad); }
+.bubble small { display: block; margin-top: 4px; color: var(--muted); font-size: 11.5px; }
+.composer { margin-top: 10px; }
+.composer-row { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
+#form-ask .primary { width: auto; margin-top: 0; padding: 8px 28px; }

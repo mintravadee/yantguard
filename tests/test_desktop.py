@@ -1,3 +1,4 @@
+import types
 import importlib.util
 import socket
 import sys
@@ -63,3 +64,125 @@ def test_env_file_is_loaded(monkeypatch, tmp_path):
     import os
     assert os.getenv("YG_TEST_SETTING") == "hello"
     monkeypatch.delenv("YG_TEST_SETTING", raising=False)
+
+
+# ---------------------------------------------------------------- user mode and sharing (v0.3.0)
+def test_server_address_is_cleaned_and_checked():
+    d = load_desktop()
+    assert d.clean_server_url(" http://it-pc:8000/ ") == "http://it-pc:8000"
+    assert d.clean_server_url("https://yantguard.company.com") == "https://yantguard.company.com"
+    for bad in ("", None, "it-pc:8000", "ftp://x", "http://u:p@it-pc:8000", "http://it-pc:8000/dashboard",
+                "http://it-pc:8000/?a=1", "javascript:alert(1)"):
+        assert d.clean_server_url(bad) is None, bad
+
+
+def test_server_address_is_remembered(monkeypatch, tmp_path):
+    monkeypatch.setenv("YANTGUARD_HOME", str(tmp_path))
+    d = load_desktop()
+    assert d.saved_server() is None
+    d.save_server("http://it-pc:8000")
+    assert d.saved_server() == "http://it-pc:8000"
+
+
+def test_user_mode_with_a_bad_address_refuses_without_starting_anything(monkeypatch, tmp_path):
+    monkeypatch.setenv("YANTGUARD_HOME", str(tmp_path))
+    d = load_desktop()
+    shown = []
+    monkeypatch.setattr(d, "show_error", shown.append)
+    monkeypatch.setattr(d, "start_server", lambda *a, **k: pytest_fail())
+    assert d.main(["--user", "--server", "not an address"]) == 1 and "not valid" in shown[0]
+
+
+def test_user_mode_unreachable_server_says_so(monkeypatch, tmp_path):
+    monkeypatch.setenv("YANTGUARD_HOME", str(tmp_path))
+    d = load_desktop()
+    shown = []
+    monkeypatch.setattr(d, "show_error", shown.append)
+    monkeypatch.setattr(d, "wait_until_ready", lambda *a, **k: False)
+    monkeypatch.setattr(d, "start_server", lambda *a, **k: pytest_fail())
+    assert d.main(["--user", "--server", "http://127.0.0.1:9"]) == 1 and "Could not reach" in shown[0]
+    assert d.saved_server() == "http://127.0.0.1:9"      # remembered, so fixing the network is enough
+
+
+def test_sharing_needs_api_keys(monkeypatch, tmp_path):
+    monkeypatch.setenv("YANTGUARD_HOME", str(tmp_path))
+    monkeypatch.setenv("YANTGUARD_REQUIRE_KEY", "false")
+    d = load_desktop()
+    shown = []
+    monkeypatch.setattr(d, "show_error", shown.append)
+    monkeypatch.setattr(d, "load_env", lambda: None)
+    monkeypatch.setattr(d, "start_server", lambda *a, **k: pytest_fail())
+    assert d.main(["--share"]) == 1 and "API keys" in shown[0]
+
+
+def pytest_fail():
+    raise AssertionError("the server must not start")
+
+
+def test_packaged_app_includes_the_user_page():
+    assert "app/userapp/static" in (ROOT / "desktop" / "yantguard.spec").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- YantChat (employees' app)
+def test_yantchat_exe_is_recognised_by_its_name(monkeypatch):
+    d = load_desktop()
+    monkeypatch.setattr(d, "is_frozen", lambda: True)
+    monkeypatch.setattr(d.sys, "executable", "/apps/YantGuard/YantChat.exe")
+    assert d.is_chat_app()
+    monkeypatch.setattr(d.sys, "executable", "/apps/YantGuard/YantGuard.exe")
+    assert not d.is_chat_app()
+    monkeypatch.setattr(d, "is_frozen", lambda: False)
+    assert not d.is_chat_app()
+
+
+def test_address_can_come_from_server_txt_next_to_the_program(monkeypatch, tmp_path):
+    monkeypatch.setenv("YANTGUARD_HOME", str(tmp_path / "home"))
+    d = load_desktop()
+    shipped = tmp_path / "server.txt"
+    monkeypatch.setattr(d, "shipped_server_file", lambda: shipped)
+    assert d.saved_server() is None
+    shipped.write_text("http://it-pc:8000\n", encoding="utf-8")
+    assert d.saved_server() == "http://it-pc:8000"
+    d.save_server("http://other:9000")                      # an address the user chose wins
+    assert d.saved_server() == "http://other:9000"
+
+
+def test_yantchat_without_any_server_asks_to_open_yantguard_and_starts_none(monkeypatch, tmp_path):
+    monkeypatch.setenv("YANTGUARD_HOME", str(tmp_path))
+    d = load_desktop()
+    shown = []
+    monkeypatch.setattr(d, "is_chat_app", lambda: True)
+    monkeypatch.setattr(d, "shipped_server_file", lambda: tmp_path / "none.txt")
+    monkeypatch.setattr(d, "wait_until_ready", lambda *a, **k: False)
+    monkeypatch.setattr(d, "show_error", shown.append)
+    monkeypatch.setattr(d, "start_server", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no server")))
+    assert d.main([]) == 1 and "Open YantGuard.exe" in shown[0] and "server.txt" in shown[0]
+
+
+def test_yantchat_uses_the_yantguard_server_on_the_same_computer(monkeypatch, tmp_path):
+    """TEMPORARY same-computer behaviour: no address -> the local Yant Guard server on port 8000."""
+    monkeypatch.setenv("YANTGUARD_HOME", str(tmp_path))
+    d = load_desktop()
+    seen = {}
+    monkeypatch.setattr(d, "is_chat_app", lambda: True)
+    monkeypatch.setattr(d, "shipped_server_file", lambda: tmp_path / "none.txt")
+    monkeypatch.setattr(d, "wait_until_ready", lambda port, timeout=0, base=None: seen.setdefault("base", base) or True)
+    monkeypatch.setattr(d, "start_server", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no server")))
+    monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace(
+        create_window=lambda title, url, **k: seen.update(title=title, url=url), start=lambda **k: None))
+    assert d.main([]) == 0
+    assert seen["url"] == "http://127.0.0.1:8000/app" and seen["title"] == "YantChat"
+
+
+def test_user_mode_uses_the_yantchat_window_title(monkeypatch, tmp_path):
+    monkeypatch.setenv("YANTGUARD_HOME", str(tmp_path))
+    d = load_desktop()
+    monkeypatch.setattr(d, "show_error", lambda m: None)
+    monkeypatch.setattr(d, "wait_until_ready", lambda *a, **k: False)
+    d.main(["--user", "--server", "http://it-pc:8000"])
+    assert d.TITLE == "YantChat"
+
+
+def test_the_build_makes_both_programs():
+    spec = (ROOT / "desktop" / "yantguard.spec").read_text(encoding="utf-8")
+    assert 'name="YantGuard"' in spec and 'name="YantChat"' in spec and "COLLECT(exe, chat" in spec
