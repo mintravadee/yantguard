@@ -1,0 +1,40 @@
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+exclude = [
+    ".git",
+    ".venv",
+    ".venv-old",
+    ".venv-test",
+    "build",
+    "dist",
+    "data",
+    "__pycache__",
+]
+
+[tool.ruff.lint]
+# Mandatory lint rules: correctness, bugs, and clean imports.
+select = [
+    "E4",  # Import placement / formatting errors
+    "E7",  # Statement errors (e.g. `== None`, bare `except:`)
+    "E9",  # Syntax / IO errors
+    "F",   # Unused imports/variables, undefined names
+    "B",   # Common Python bug patterns (e.g. mutable defaults)
+    "I",   # Consistent import sorting
+]
+ignore = [
+    # Allow FastAPI dependency defaults in function signatures
+    "B008",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+"tests/*" = ["B011"]
+
+[tool.ruff.format]
+# Optional formatting settings (only used if you run `ruff format`)
+quote-style = "double"
+indent-style = "space"

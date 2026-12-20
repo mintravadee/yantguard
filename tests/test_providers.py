@@ -2,80 +2,18 @@
 import asyncio
 import json
 import os
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.dashboard import routes
 from app.gateway import groq_client, openai_compat
 from app.governance import db, pricing, providers, users
 from app.governance.users import GovernanceError
 from app.main import app
+from tests.provider_helpers import API, SECRET, Fake
 
-API = "/dashboard/api"
-SECRET = "sk-test-SECRET-1234567890"
-
-
-# ------------------------------------------------------------ a tiny fake OpenAI-style server
-class Fake(BaseHTTPRequestHandler):
-    status = 200
-    code = None
-    list_status = 200
-    seen = []
-    seen_get = []
-
-    def log_message(self, *a):
-        pass
-
-    def do_GET(self):
-        Fake.seen_get.append({"path": self.path, "auth": self.headers.get("Authorization")})
-        ok = Fake.list_status == 200
-        data = json.dumps({"data": [{"id": "fake-model-1"}, {"id": "fake-model-2"}]} if ok
-                          else {"error": "nope " + SECRET}).encode()
-        self.send_response(Fake.list_status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-        Fake.seen.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
-        data = json.dumps({"choices": [{"message": {"content": "OK from fake"}}],
-                           "usage": {"prompt_tokens": 1000, "completion_tokens": 500}}
-                          if Fake.status == 200 else {"error": {"message": "nope " + SECRET, "code": Fake.code}}).encode()
-        self.send_response(Fake.status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
-
-@pytest.fixture
-def fake():
-    Fake.status, Fake.code, Fake.list_status, Fake.seen, Fake.seen_get = 200, None, 200, [], []
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_port}/v1"
-    server.shutdown()
-
-
-@pytest.fixture(autouse=True)
-def clean(monkeypatch):
-    routes._fails.clear()
-    for name in ("GEMINI_API_KEY", "GROQ_API_KEY", "GEMINI_MODEL", "GROQ_MODEL"):
-        monkeypatch.delenv(name, raising=False)
-    providers._set_by_us.clear()
-
-
-@pytest.fixture
-def admin():
-    c = TestClient(app, client=("127.0.0.1", 50000))
-    assert c.post(f"{API}/setup", json={"username": "boss", "password": "correct horse"}).status_code == 200
-    return c
+pytestmark = pytest.mark.usefixtures("clean")
 
 
 def gateway(provider="acme", prompt="hello", key=None):
@@ -447,6 +385,7 @@ def test_prices_are_provider_specific():
 @pytest.mark.parametrize("status, expected_calls", [(503, 2), (429, 1), (504, 1)])
 def test_groq_selective_retry(monkeypatch, status, expected_calls):
     from groq import APIStatusError
+
     from app.gateway import retry
 
     monkeypatch.setattr(retry, "RETRY_DELAY_MIN_SECONDS", 0)

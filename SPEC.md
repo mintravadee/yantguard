@@ -1,0 +1,183 @@
+# SPEC.md — YantGuard
+
+Status: DRAFT v0.2 — Last reviewed: 2026-12-16
+
+Only the PM or Antigravity may edit this file. Other agents propose changes in their report.
+Items marked **[PM DECISION]** are unresolved. Agents must not decide them.
+
+## 1. Overview
+
+- **Product:** YantGuard, an AI governance gateway and desktop application.
+- **Purpose:** YantGuard acts as a centralized gateway between an organization's users and external or local AI providers (such as Gemini, Groq, and OpenAI-compatible APIs). Administrators use the built-in dashboard to configure providers with encrypted API keys, assign department-level provider permissions and monthly budgets, and enforce prompt security rules that mask or block sensitive data. The gateway tracks token usage, latency, and estimated costs without storing raw prompt text, helping teams control AI spend and access.
+- **Users:**
+  - **Admin:** Configures AI providers, pricing, departments, users, employee API keys, permissions, monthly budgets, and security filter rules; reviews usage/cost analytics and admin activity logs.
+  - **Employee / API Client:** Calls the AI gateway (`POST /api/gateway/request`) using an issued `X-API-Key`.
+- **Current platforms:** Windows and macOS (gateway and desktop app run from source on both; Windows standalone executable packaging is supported).
+
+## 2. Scope
+
+**In scope (this version)**
+- Pricing and cost estimation of AI usage (section 3)
+- Multi-provider gateway routing (Gemini, Groq, OpenAI-compatible cloud APIs, and local Ollama/LM Studio servers)
+- Department-level provider permissions (default deny) and employee `X-API-Key` authentication
+- Monthly department budget enforcement and usage/cost dashboard analytics
+- Prompt security filtering (masking or blocking sensitive patterns)
+- Encrypted provider key storage and admin audit logging
+
+**Planned, not started**
+- macOS standalone executable packaging
+
+**Out of scope**
+- Direct billing, payment processing, or automatic invoicing with AI providers
+- Storing raw prompt text or unmasked provider API keys in request logs
+
+## 3. Pricing
+
+### 3.0 Current Implementation Status (Baseline vs. Target)
+
+| Requirement | Status | Notes |
+| --- | --- | --- |
+| Provider-specific model pricing | Partial | Dashboard prices are scoped per provider, but `data/prices.json` is global and built-in `PRICES` assumes only `gemini` and `groq`. |
+| Historical request cost preservation | Implemented | `requests.cost_usd` is stored at request time and never recalculated, but historical pricing rates and pricing version IDs are not preserved. |
+| Pricing version history and audit references | Missing | `providers` overwrites prices in place; `requests` has no `price_version_id` or source/status snapshot. |
+| Unknown pricing and invalid token usage handling | Missing | Unknown costs (`None`) and missing `usage` (defaulted to `0` by clients) can bypass budget limits; `None` sub-fields can raise `TypeError` in logging. |
+| Concurrent request budget protection | Missing | Pre-request `budget_status` check and post-request logging are non-atomic; concurrent requests can exceed remaining budget. |
+| Pre-request budget validation | Implemented | `RequestLogMiddleware` checks `budget_status` before calling the provider and returns HTTP `429` when exceeded. |
+
+> [!NOTE]
+> The requirements below describe the **target** system. Current shipped code still uses model-prefix matching and `float` / SQLite `REAL` for `cost_usd` until migrated.
+
+### 3.1 Goal
+
+Show users a cost figure they can trust, understand, and verify. A governance tool that shows a wrong or unexplained cost loses user trust, so every figure must state where it came from and how reliable it is.
+
+### 3.2 Definitions
+
+| Term | Meaning |
+| --- | --- |
+| Token count | Number of tokens a request used. Always taken from the provider's response `usage` field. Never computed from a price source. |
+| Price | Rate per token type for one provider and model. |
+| Admin override | A price entered by an Admin, for example from a company contract. |
+| Reference price | A price taken from a public source (OpenRouter, LiteLLM, or an official pricing page) and approved by an Admin. |
+| Fallback price | A built-in price in the code, used only when nothing else exists. |
+| Test price | A price for a fake model, used only in tests. |
+
+### 3.3 Price source priority
+
+For each (provider, model, token type), the system uses the first available source:
+
+| Priority | Source | Status value | Label shown to user |
+| --- | --- | --- | --- |
+| 1 | Admin override | `admin` | "Organization price" |
+| 2 | Approved reference snapshot | `reference` | "Reference price (estimated) as of [date]" |
+| 3 | Built-in fallback table | `fallback` | "Fallback price, may be outdated ([date])" |
+| 4 | None | `unknown` | "Price unknown" |
+
+Rules:
+- An unknown price is shown as "unknown". It is never shown as 0 and never guessed from a similar model.
+- The `test` status exists only in the test environment and must never appear in production data.
+- Prices must never be fetched from the network during a live gateway request.
+
+### 3.4 Requirements
+
+**PR-01 Price data model.** Each price record is uniquely scoped by `(provider_id, model_id, token_type)` and stores: immutable `version_id`, `provider_id`, `model_id`, `token_type`, price per 1,000,000 tokens (`Decimal`), `currency`, `status` (section 3.3), `source_url` (if any), `effective_from` (UTC), `created_at` (UTC), and `created_by`.
+- Acceptance: a record missing any required field is rejected.
+- Acceptance: identical model names on different providers (e.g., `provider-a` vs. `provider-b`) resolve independently without global override collisions.
+
+**PR-02 Token types & usage normalization.** The system requires `input` and `output` token pricing in v1 and standardizes `usage` across all providers: valid `0` token counts are preserved as `0`, whereas missing or invalid (`None`, negative, non-integer) counts are recorded as `None` (`unknown`).
+- Acceptance: invalid or missing `usage` never raises an unhandled exception or prevents audit logging; the request is logged with `cost = unknown`.
+- [PM DECISION REQUIRED] Is cached/reasoning token pricing in v1 or deferred? (If included, nested counts such as OpenAI `reasoning_tokens` must be subtracted from `completion_tokens` to prevent double-counting.)
+
+**PR-03 Price history & request-to-version link.** Prices are immutable and versioned (`version_id`, `effective_from`). A price change inserts a new version and never overwrites prior versions. Each logged request records the applied `version_id` per token type, reported `usage`, and calculated `cost`.
+- Acceptance: after a price change, historical `requests.cost_usd` values and their version explanations remain unchanged.
+
+**PR-04 Admin override.** An Admin can create or change a price for any provider, model, and token type.
+- Acceptance: the override takes priority over all other sources from its `effective_from` date.
+- Acceptance: invalid input is rejected (negative values, non-numeric values, missing currency). A price of 0 requires an extra confirmation and a reason.
+
+**PR-05 Audit log.** Every price creation or change is logged with: who, when, old value, new value, reason, and source status.
+- Acceptance: the log cannot be edited from the UI. Every price change has exactly one log entry.
+
+**PR-06 Reference price sync.** An Admin can trigger a sync from a reference source. The sync downloads data into a staging area, not into live prices.
+- Acceptance: before anything is applied, the Admin sees a diff (new, changed, removed prices).
+- Acceptance: a change larger than 50% (threshold configurable) is highlighted and needs explicit approval per item.
+- Acceptance: a failed or invalid download changes nothing and shows an error.
+- Acceptance: each applied record stores the source URL and download time.
+- [PM DECISION] Manual sync button only, or also a scheduled sync? Recommendation for the first version: manual only.
+
+**PR-07 Offline behaviour.** If the network is unavailable, the system keeps working with existing prices.
+- Acceptance: with no network, cost calculation still succeeds using the existing price records.
+
+**PR-08 Cost calculation & storage.**
+- Cost = `(token_count * price_per_1M) / 1,000,000`, per token type, summed using `Decimal` (never floating point) and stored without float drift (exact decimal string or scaled integer).
+- Rounding rule: [PM DECISION REQUIRED] e.g. keep 6–8 decimal places internally, round to 2–4 for display.
+- Acceptance: for known inputs and expected outputs (section 3.7), the calculated cost matches `Decimal` arithmetic exactly.
+
+**PR-09 Estimated vs actual.** Every cost shown to users is labeled "estimated" unless it comes from provider billing data.
+- Acceptance: no cost figure in the UI or in an export appears without a label and a price status.
+
+**PR-10 Explainability.** For any cost figure, the user can see: token counts, the price used, the price status, the price's effective date, and the formula.
+- Acceptance: from a cost line, the user can open a detail view showing those items.
+
+**PR-11 Subscriptions and free tiers.** Flat-rate plans (for example a monthly subscription) and free tiers have no real cost per token.
+- Acceptance: these are shown as usage against quota, or as "no per-token cost", and are never mixed into API token cost totals.
+- [PM DECISION] Does the first version track subscription/quota usage at all, or only API cost?
+
+**PR-12 Missing or stale data warnings.**
+- Acceptance: when a fallback price is used, the UI shows a warning with the price date.
+- Acceptance: when a model has no price, usage is still recorded with token counts, and the cost shows "unknown".
+
+**PR-13 Currency.** [PM DECISION REQUIRED] Single currency (USD) in the first version, or multi-currency? Recommendation: USD only, with the currency stored on every record so it can be extended.
+
+**PR-14 Budget governance & concurrency.**
+- Preserve existing pre-request budget validation and HTTP `429` blocking when `spent >= limit`.
+- **Unknown pricing / missing usage bypass risk:** Currently `COALESCE(SUM(cost_usd), 0)` treats unknown costs as `$0`.
+  - [PM DECISION REQUIRED] **Unknown pricing enforcement policy:** (A) Block requests to unpriced models for budgeted departments; (B) Allow and log with a `"budget incomplete"` warning. *Recommendation:* (A) block when a budget is active, to prevent silent bypass. *Trade-off:* blocks new models until an Admin sets a price.
+- **Concurrent request risk:** Non-atomic check-then-act allows parallel requests to exceed remaining budget.
+  - [PM DECISION REQUIRED] **Concurrent budget enforcement strategy:** (A) Per-department async lock / in-flight reservation; (B) Best-effort post-request accounting. *Recommendation:* (A) per-department lock for v1. *Trade-off:* serializes concurrent requests within the same department.
+- **Validation failure risk:** Currently `budget_status()` exceptions fail open (`budget = None`).
+  - [PM DECISION REQUIRED] **Budget validation failure policy:** (A) Fail closed (HTTP `503`) for budgeted departments; (B) Fail open with alert. *Recommendation:* (A) fail closed when DB/budget check errors. *Trade-off:* brief outage if SQLite is locked/corrupted, vs. unlimited unbudgeted spend.
+- Acceptance: concurrent requests under a remaining budget cannot exceed `limit` (if Strategy A is chosen), and simulated `budget_status()` errors follow the approved failure policy.
+
+### 3.5 Pre-request token estimates (optional)
+
+Estimating tokens before a request is not exact. Only OpenAI-family tokenizers are reliable with a matching local tokenizer. For other providers it is a rough estimate.
+- Any pre-request figure must be labeled "estimated".
+- Final cost always uses the provider's reported `usage`.
+- [PM DECISION] Is pre-request blocking or warning by cost in scope?
+
+### 3.6 Reference sources (for the PM and Antigravity)
+
+- OpenRouter public models list, and the LiteLLM community price file, are candidate reference sources.
+- They are third-party data. They can lag behind official pricing or differ from direct provider billing.
+- Before an Admin approves a reference snapshot, check key models against the provider's official pricing page.
+- Field names and units must be verified against the real source before building the importer. Do not rely on memory.
+
+### 3.7 Test data
+
+- Tests use fake models only, for example `test-model` with input 1.00 and output 2.00 per 1M tokens, so results can be checked by hand.
+- Example: 500,000 input tokens and 250,000 output tokens on `test-model` = 0.50 + 0.50 = 1.00.
+- Test prices are stored separately from demo and production data.
+
+### 3.8 Demo data (while there is no company contract)
+
+- Use a reference snapshot for the models actually used in the demo, with `source_url` and download time stored.
+- Label them "Reference price (estimated)" everywhere.
+- Do not invent prices. If a price is unknown, show "unknown".
+
+## 4. Open questions (all [PM DECISION])
+
+1. Cached/reasoning token pricing in the first version?
+2. Manual sync only, or scheduled sync too?
+3. Rounding and decimal places?
+4. Single currency or multi-currency?
+5. Track subscription/quota usage in the first version?
+6. Pre-request cost blocking or warning in scope?
+7. Which roles besides Admin may view or edit prices?
+
+## 5. Change log
+
+| Date | Change | By |
+| --- | --- | --- |
+| 2026-12-15 | Initial draft with overview and scope filled in | PM / Antigravity |
+| 2026-12-16 | v0.2: added current implementation status, versioning/audit links, token normalization, and budget/concurrency PM decisions | PM / Antigravity |

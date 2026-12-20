@@ -3,8 +3,8 @@ from contextlib import closing
 
 from fastapi.testclient import TestClient
 
-from app.gateway import groq_client
-from app.governance import pricing
+from app.gateway import groq_client, openai_compat
+from app.governance import pricing, providers
 from app.governance.db import db_path, init_db
 from app.main import app
 
@@ -50,3 +50,28 @@ def test_cost_is_logged(monkeypatch):
     with closing(sqlite3.connect(db_path())) as conn:
         (cost,) = conn.execute("SELECT cost_usd FROM requests").fetchone()
     assert cost == 0.000225
+
+
+def test_gateway_logs_provider_specific_costs_for_shared_model(monkeypatch, tmp_path):
+    monkeypatch.setattr(pricing, "OVERRIDE_FILE", tmp_path / "prices.json")
+
+    async def fake_generate(config, prompt):
+        return {
+            "provider": config["name"],
+            "model": config["model"],
+            "answer": "OK",
+            "usage": {"prompt_tokens": 500_000, "completion_tokens": 250_000, "total_tokens": 750_000},
+        }
+
+    monkeypatch.setattr(openai_compat, "generate", fake_generate)
+    for provider, input_price, output_price in (("provider-a", 1, 2), ("provider-b", 3, 4)):
+        providers.save_provider(
+            provider, base_url="http://localhost/v1", model="shared",
+            price_in=input_price, price_out=output_price,
+        )
+        response = client.post("/api/gateway/request", json={"provider": provider, "prompt": "hi"})
+        assert response.status_code == 200
+
+    with closing(sqlite3.connect(db_path())) as conn:
+        rows = conn.execute("SELECT provider, model, cost_usd FROM requests ORDER BY provider").fetchall()
+    assert rows == [("provider-a", "shared", 1.00), ("provider-b", "shared", 2.50)]

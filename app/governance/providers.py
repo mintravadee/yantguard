@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from app.governance import pricing_versions
 from app.governance.db import db_path, get_conn, init_db
 from app.governance.users import GovernanceError
 
@@ -116,9 +117,7 @@ def _clean_prices(price_in, price_out):
         return None, None
     if price_in is None or price_out is None:
         raise GovernanceError("Enter both prices (input and output per 1M tokens), or leave both empty.")
-    if price_in < 0 or price_out < 0:
-        raise GovernanceError("Prices cannot be negative.")
-    return float(price_in), float(price_out)
+    return pricing_versions.amount(price_in), pricing_versions.amount(price_out)
 
 
 # ---------------------------------------------------------------- reading
@@ -178,7 +177,7 @@ def list_providers() -> list:
             "configured": bool(saved or env_key),
             "key_source": "dashboard" if saved else (".env" if env_key else None),
             "key_hint": mask(saved or env_key),
-            "price_in": (row or {}).get("price_in"), "price_out": (row or {}).get("price_out"),
+            **_active_prices(name, (row or {}).get("model") or os.getenv(spec["model_env"]) or spec["default_model"]),
         })
     for name, row in rows.items():
         if row["kind"] != "openai":
@@ -189,27 +188,38 @@ def list_providers() -> list:
             "name": name, "label": row["label"], "kind": "openai", "base_url": row["base_url"],
             "model": row["model"], "configured": bool(key or local),
             "key_source": "dashboard" if key else None, "key_hint": mask(key),
-            "price_in": row["price_in"], "price_out": row["price_out"],
+            **_active_prices(name, row["model"]),
         })
     return out
 
 
+def _active_prices(provider, model):
+    try:
+        price = pricing_versions.get_price(provider, model)
+    except pricing_versions.PriceNotFound:
+        return {"price_in": None, "price_out": None}
+    return {"price_in": float(price["input_price"]), "price_out": float(price["output_price"])}
+
+
 def model_prices(provider: str) -> dict:
-    """{model name: (input $/1M, output $/1M)} for providers where the admin entered prices."""
+    """Active stored rates for all models belonging to this provider."""
+    init_db()
+    with get_conn() as conn:
+        models = [row[0] for row in conn.execute(
+            "SELECT DISTINCT model_name FROM model_pricing_versions WHERE provider_id=?", (provider,))]
     prices = {}
-    for name, row in _rows().items():
-        if name != provider or row["price_in"] is None or row["price_out"] is None:
+    for model in models:
+        try:
+            price = pricing_versions.get_price(provider, model)
+        except pricing_versions.PriceNotFound:
             continue
-        spec = BUILTIN.get(name)
-        model = row["model"] or (spec and (os.getenv(spec["model_env"]) or spec["default_model"]))
-        if model:
-            prices[model.lower()] = (row["price_in"], row["price_out"])
+        prices[model] = (price["input_price"], price["output_price"])
     return prices
 
 
 # ---------------------------------------------------------------- changing
 def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
-                  price_in=None, price_out=None) -> str:
+                  price_in=None, price_out=None, created_by=None) -> str:
     """Add or update a provider. A blank key is retained only for the same destination."""
     init_db()
     name = (name or "").strip().lower()
@@ -242,13 +252,34 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
 
     key_enc = encrypt(api_key) if api_key else (existing["api_key_enc"] if existing else None)
     with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        spec = BUILTIN.get(name, {})
+        priced_model = model or os.getenv(spec.get("model_env", "")) or spec.get("default_model")
+        if price_in is not None:
+            pricing_versions.save_current(conn, name, priced_model, price_in, price_out, created_by=created_by)
+        elif priced_model:
+            instant = pricing_versions.timestamp(pricing_versions.now())
+            current = pricing_versions.find_price(conn, name, priced_model, instant)
+            if current and current["source"] in {"manual", "migration"}:
+                if current["effective_to"] is not None:
+                    raise GovernanceError("Resolve scheduled prices before clearing the current price.")
+                conn.execute("UPDATE model_pricing_versions SET effective_to=? WHERE id=?", (instant, current["id"]))
+                from app.governance.pricing_defaults import PRICES
+
+                owner = "gemini" if priced_model.startswith("gemini-") else "groq"
+                matches = [key for key in PRICES if priced_model.lower().startswith(key)]
+                if name == owner and matches:
+                    pricing_versions.save_current(conn, name, priced_model, *PRICES[max(matches, key=len)],
+                                                  source="fallback")
         conn.execute(
             """INSERT INTO providers (name, label, kind, base_url, model, api_key_enc, price_in, price_out, updated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
                ON CONFLICT(name) DO UPDATE SET label=excluded.label, kind=excluded.kind,
                  base_url=excluded.base_url, model=excluded.model, api_key_enc=excluded.api_key_enc,
                  price_in=excluded.price_in, price_out=excluded.price_out, updated_at=excluded.updated_at""",
-            (name, label, kind, base_url, model, key_enc, price_in, price_out))
+            (name, label, kind, base_url, model, key_enc,
+             float(price_in) if price_in is not None else None,
+             float(price_out) if price_out is not None else None))
     apply_to_environment()
     return name
 
@@ -259,7 +290,7 @@ COMPAT_URL = {"gemini": "https://generativelanguage.googleapis.com/v1beta/openai
 
 
 def add_provider(name, *, label=None, base_url=None, model=None, api_key=None,
-                 price_in=None, price_out=None) -> str:
+                 price_in=None, price_out=None, created_by=None) -> str:
     """Add a NEW provider entry. The same provider with a different API key becomes another entry
     (openai, openai-2, ...). The same key twice is refused. Returns the name that was saved."""
     init_db()
@@ -274,7 +305,7 @@ def add_provider(name, *, label=None, base_url=None, model=None, api_key=None,
         r["name"] == name and r["configured"] for r in list_providers()))
     if not in_use:
         return save_provider(name, label=label, base_url=base_url, model=model, api_key=key,
-                             price_in=price_in, price_out=price_out)
+                             price_in=price_in, price_out=price_out, created_by=created_by)
     n = 2
     while f"{name}-{n}" in rows or f"{name}-{n}" in BUILTIN:
         n += 1
@@ -284,7 +315,7 @@ def add_provider(name, *, label=None, base_url=None, model=None, api_key=None,
     else:
         label = f"{(label or rows[name]['label'])[:50]} ({n})"
     return save_provider(new_name, label=label, base_url=base_url, model=model, api_key=key,
-                         price_in=price_in, price_out=price_out)
+                         price_in=price_in, price_out=price_out, created_by=created_by)
 
 
 def delete_provider(name) -> None:

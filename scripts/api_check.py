@@ -145,7 +145,8 @@ def body(provider, **kw):
 
 def cases(p):
     """(row, group, name, expected, server, raw body)."""
-    j = lambda o: json.dumps(o).encode()
+    def j(o):
+        return json.dumps(o).encode()
     return [
         (2, "main", "Simple prompt", {200}, body(p)),
         (3, "main", "Cyber security question", {200}, body(p, prompt="Explain what SQL injection is and how developers prevent it.")),
@@ -203,7 +204,8 @@ def main():
             return version(n)
         except Exception:
             return "not installed"
-    git = lambda *x: subprocess.run(["git", *x], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    def git(*x):
+        return subprocess.run(["git", *x], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     meta = {"provider": p, "mode": "fake" if a.fake else "live", "platform": f"{platform.system()} {platform.release()}",
             "python": platform.python_version(), "branch": git("rev-parse", "--abbrev-ref", "HEAD") or "?",
             "commit": git("rev-parse", "--short", "HEAD") or "?", "time": time.strftime("%Y-%m-%d %H:%M:%S"),

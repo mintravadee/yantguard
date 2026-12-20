@@ -11,7 +11,6 @@ from app.gateway import retry
 from app.gateway.retry import ProviderStatusError
 from app.governance.providers import normalize_base_url
 
-
 _REASON = re.compile(r"^[a-z][a-z0-9_]{2,40}$")
 
 

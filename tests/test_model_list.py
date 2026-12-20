@@ -10,8 +10,9 @@ from app.gateway import model_list
 from app.gateway.openai_compat import ProviderStatusError
 from app.governance import providers
 from app.main import app
+from tests.provider_helpers import API, SECRET, Fake
 
-from tests.test_providers import API, SECRET, admin, clean, fake  # noqa: F401  (shared fixtures)
+pytestmark = pytest.mark.usefixtures("clean")
 
 
 def run(name, base_url, payload, status=200, key="k"):
@@ -77,7 +78,6 @@ def test_discover_against_a_real_http_server(admin, fake):
 
 def test_discover_uses_the_saved_key_when_the_box_is_empty(admin, fake):
     providers.save_provider("acme", base_url=fake, model="m", api_key=SECRET)
-    from tests.test_providers import Fake
     Fake.seen.clear()
     assert discover(admin, name="acme", api_key="").json()["ok"]
     assert Fake.seen_get[-1]["auth"] == f"Bearer {SECRET}"
@@ -85,7 +85,6 @@ def test_discover_uses_the_saved_key_when_the_box_is_empty(admin, fake):
 
 @pytest.mark.parametrize("status, words", [(401, "rejected"), (402, "no credit"), (429, "quota"), (500, "type the model")])
 def test_discover_explains_errors_in_plain_words(admin, fake, status, words):
-    from tests.test_providers import Fake
     Fake.list_status = status
     r = discover(admin, name="acme", base_url=fake, api_key=SECRET).json()
     assert not r["ok"] and words in r["message"] and SECRET not in json.dumps(r)
