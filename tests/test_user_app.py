@@ -192,5 +192,6 @@ def test_the_desktop_app_sends_the_word_the_server_looks_for():
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
     import yantguard_desktop
+
     from app.userapp.routes import APP_MARKER
     assert APP_MARKER in yantguard_desktop.USER_AGENT

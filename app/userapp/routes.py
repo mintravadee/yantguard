@@ -18,10 +18,10 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
-
 from pydantic import BaseModel, Field
 
-from app.dashboard.routes import HEADERS, STATIC as DASHBOARD_STATIC, same_origin
+from app.dashboard.routes import HEADERS, same_origin
+from app.dashboard.routes import STATIC as DASHBOARD_STATIC
 from app.governance import accounts, analytics, budgets, providers, users
 from app.governance.users import GovernanceError
 

@@ -13,6 +13,7 @@ Run from source with scripts\run_desktop.bat, or build both with scripts\build_d
   YantGuard.exe --share     admin computer: also let other computers on the network reach /app
 """
 import logging
+import os
 import socket
 import sys
 import threading
