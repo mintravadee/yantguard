@@ -11,8 +11,9 @@ if errorlevel 1 goto fail
 .venv\Scripts\python.exe -m PyInstaller desktop\yantguard.spec --noconfirm --clean
 if errorlevel 1 goto fail
 echo.
-echo Done: dist\YantGuard\YantGuard.exe
-echo Put your .env ^(GEMINI_API_KEY / GROQ_API_KEY^) next to YantGuard.exe, or in %LOCALAPPDATA%\YantGuard\data
+echo Done. Administrator: dist\YantGuard\YantGuard.exe   Employees: dist\YantGuard\YantChat.exe
+echo Add API keys in the dashboard ^(Manage ^> AI providers^). No .env is needed.
+echo Before giving YantChat.exe to employees, put a file server.txt next to it with the server address, e.g. http://192.168.1.20:8000
 pause
 exit /b 0
 :fail

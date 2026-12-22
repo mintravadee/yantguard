@@ -93,3 +93,7 @@ For terminal administration, run `.venv/bin/python scripts/admin_menu.py` on mac
 | `data/` | Local runtime data, ignored by Git |
 
 See the [architecture notes](docs/ARCHITECTURE.md) for the design and roadmap.
+
+## YantChat for employees
+
+Employees can sign in to YantChat to chat and view their own usage. See the [desktop setup guide](desktop/README.md) and [YantChat user guide](docs/USER_PAGE.md).
