@@ -290,16 +290,45 @@ function renderDepartments(d) {
   if (keep) sel.value = keep;
 }
 
+function renderSignups(d) {
+  const box = $("m-signups"); box.replaceChildren();
+  if (!d.signups.length) { box.appendChild(el("p", { class: "muted" }, "No requests waiting.")); return; }
+  const t = el("table"), head = el("tr");
+  ["Name", "Email", "Asked on", "Department", "Actions"].forEach((h) => head.appendChild(el("th", {}, h)));
+  t.appendChild(el("thead")).appendChild(head);
+  const body = el("tbody");
+  d.signups.forEach((s) => {
+    const tr = el("tr"), sel = el("select");
+    sel.appendChild(el("option", { value: "" }, "Choose ..."));
+    d.departments.forEach((x) => sel.appendChild(el("option", { value: x.name }, x.name)));
+    [s.name, s.email, when(s.created_at)].forEach((v) => tr.appendChild(el("td", {}, v)));
+    const pick = el("td"); pick.appendChild(sel); tr.appendChild(pick);
+    const actions = el("td"), abox = el("div", { class: "inline" });
+    abox.append(
+      button("Approve", () => { if (!sel.value) { notify("Choose a department first.", false); return; } act(() => post("/signups/" + s.id + "/approve", { department: sel.value }), s.name + " approved. They can sign in now."); }),
+      button("Reject", () => { if (confirm("Reject the request of " + s.name + "?")) act(() => post("/signups/" + s.id + "/reject"), "Request rejected."); }, "danger"));
+    actions.appendChild(abox); tr.appendChild(actions); body.appendChild(tr);
+  });
+  t.appendChild(body); box.appendChild(t);
+}
+
 function renderUsers(d) {
+  const pickUser = $("ls-user"), keepUser = pickUser.value; pickUser.replaceChildren();
+  d.users.forEach((u) => pickUser.appendChild(el("option", { value: u.user }, u.user)));
+  if (keepUser) pickUser.value = keepUser;
   const box = $("m-users"); box.replaceChildren();
   if (!d.users.length) { box.appendChild(el("p", { class: "muted" }, "No users yet. Add one below.")); return; }
   const t = el("table"), head = el("tr");
-  ["User", "Department", "Status", "Active keys", "Actions"].forEach((h) => head.appendChild(el("th", {}, h)));
+  ["User", "Email login", "Department", "Status", "Active keys", "Actions"].forEach((h) => head.appendChild(el("th", {}, h)));
   t.appendChild(el("thead")).appendChild(head);
   const body = el("tbody");
   d.users.forEach((u) => {
     const tr = el("tr");
-    tr.appendChild(el("td", {}, u.user)); tr.appendChild(el("td", {}, u.department));
+    tr.appendChild(el("td", {}, u.user));
+    const mail = el("td", {}, u.email || "none");
+    if (u.email) mail.appendChild(button("Remove", () => { if (confirm("Remove the email login of " + u.user + "? They can no longer sign in with a password.")) act(() => post("/users/" + encodeURIComponent(u.user) + "/login/remove"), "Login removed."); }, "danger"));
+    else mail.className = "muted";
+    tr.appendChild(mail); tr.appendChild(el("td", {}, u.department));
     tr.appendChild(el("td", {}, u.active ? "✅ active" : "⛔ disabled"));
     const keys = el("td");
     (u.key_prefixes ? u.key_prefixes.split(",").map((x) => x.trim()) : []).forEach((p) => {
@@ -474,7 +503,7 @@ async function loadManage() {
     if (r.status === 401) { location.replace("/dashboard/login"); return; }
     if (!r.ok) throw new Error("The server answered HTTP " + r.status + ".");
     const d = await r.json();
-    renderDepartments(d); renderUsers(d); renderRules(d);
+    renderDepartments(d); renderSignups(d); renderUsers(d); renderRules(d);
     renderProviders((await (await fetch("/dashboard/api/providers", { cache: "no-store" })).json()).providers);
     table($("m-actions"), [{ key: "created_at", label: "Time", fmt: when }, { key: "admin_name", label: "Admin" }, { key: "action", label: "Action" }, { key: "detail", label: "Details" }], d.actions, "Nothing yet.");
   } catch (e) { notify("Could not load the management data: " + e.message, false); }
@@ -487,6 +516,12 @@ $("form-department").addEventListener("submit", (ev) => {
 $("form-user").addEventListener("submit", (ev) => {
   ev.preventDefault();
   act(() => post("/users", { name: $("new-user").value, department: $("new-user-dept").value }), "User created. Copy the key below now.").then(() => { $("new-user").value = ""; });
+});
+
+$("form-login-set").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  act(() => post("/users/" + encodeURIComponent($("ls-user").value) + "/login", { email: $("ls-email").value, password: $("ls-password").value }),
+      "Login saved for " + $("ls-user").value + ".").then((ok) => { if (ok) { $("ls-email").value = ""; $("ls-password").value = ""; } });
 });
 
 setPreset("gemini");

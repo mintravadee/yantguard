@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YantChat</title>
+<link rel="stylesheet" href="/app/static/dashboard.css">
+<link rel="stylesheet" href="/app/static/app.css">
+</head>
+<body>
+<section id="signin" class="login-page">
+  <main class="login-card">
+    <h1>💬 YantChat</h1>
+    <form id="form-login" autocomplete="on">
+      <p class="muted">Sign in with your email.</p>
+      <label>Email
+        <input id="login-email" type="email" autocomplete="username" required autofocus>
+      </label>
+      <label>Password
+        <input id="login-password" type="password" autocomplete="current-password" required>
+      </label>
+      <p id="login-error" class="error" hidden></p>
+      <button type="submit" id="login-submit" class="primary">Sign in</button>
+      <p class="muted note">New here? <a href="#" id="to-signup">Create an account</a></p>
+    </form>
+    <form id="form-signup" autocomplete="on" hidden>
+      <p class="muted">Create an account. An administrator has to approve it before you can sign in.</p>
+      <label>Your name
+        <input id="signup-name" type="text" maxlength="60" autocomplete="name" required>
+      </label>
+      <label>Email
+        <input id="signup-email" type="email" autocomplete="email" required>
+      </label>
+      <label>Password (at least 8 characters)
+        <input id="signup-password" type="password" autocomplete="new-password" minlength="8" required>
+      </label>
+      <label>Repeat password
+        <input id="signup-confirm" type="password" autocomplete="new-password" required>
+      </label>
+      <p id="signup-msg" class="error" hidden></p>
+      <button type="submit" id="signup-submit" class="primary">Send request</button>
+      <p class="muted note">Already approved? <a href="#" id="to-login">Sign in</a></p>
+    </form>
+  </main>
+</section>
+
+<div id="app" hidden>
+  <header class="top">
+    <h1>💬 YantChat</h1>
+    <div class="controls">
+      <span id="who" class="muted"></span>
+      <button type="button" id="signout">Sign out</button>
+    </div>
+  </header>
+  <main>
+    <p id="budget" class="msg" hidden></p>
+
+    <div class="chat-head">
+      <h2>Chat</h2>
+      <div class="controls">
+        <label>Provider <select id="provider"></select></label>
+        <label>Model <input id="model" type="text" readonly></label>
+        <button type="button" id="new-chat">New chat</button>
+      </div>
+    </div>
+    <p class="muted note">Follow-up questions remember the earlier messages of this chat. The chat is kept only in this tab and is gone when you close it or press New chat. Passwords, card numbers and other secrets are blocked, and emails and phone numbers are hidden before anything is sent.</p>
+    <div id="messages" class="messages" aria-live="polite"></div>
+    <p id="ask-error" class="msg bad" hidden></p>
+    <form id="form-ask" class="composer">
+      <textarea id="prompt" rows="3" maxlength="4000" placeholder="Type your message. Enter sends, Shift+Enter adds a new line." required></textarea>
+      <div class="composer-row">
+        <span id="count" class="muted note">0 / 4000</span>
+        <button type="submit" id="ask" class="primary">Send</button>
+      </div>
+    </form>
+
+    <h2>My usage this month</h2>
+    <div id="kpis" class="kpis"></div>
+    <h3>My latest requests</h3>
+    <div id="recent"></div>
+  </main>
+</div>
+<script src="/app/static/app.js"></script>
+</body>
+</html>

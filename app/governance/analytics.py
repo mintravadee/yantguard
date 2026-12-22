@@ -125,3 +125,26 @@ def recent_requests(limit: int = 50) -> list:
            FROM requests r ORDER BY r.id DESC LIMIT ?""",
         (limit,),
     )
+
+
+# ---------------------------------------------------------------- one user (the user page)
+def user_month(user_name: str) -> dict:
+    """This calendar month for one user. Prompt text is never stored, so none can be shown."""
+    return _rows(
+        """SELECT COUNT(*) AS requests,
+                  COALESCE(SUM(success), 0) AS successful,
+                  COALESCE(SUM(CASE WHEN status_code = 400 THEN 1 ELSE 0 END), 0) AS blocked,
+                  COALESCE(SUM(total_tokens), 0) AS tokens,
+                  COALESCE(SUM(cost_usd), 0) AS cost_usd
+           FROM requests
+           WHERE user_name = ? AND substr(created_at, 1, 7) = strftime('%Y-%m', 'now')""",
+        (user_name,),
+    )[0]
+
+
+def user_recent(user_name: str, limit: int = 20) -> list:
+    return _rows(
+        """SELECT created_at, provider, model, total_tokens, cost_usd, status_code, success, error
+           FROM requests WHERE user_name = ? ORDER BY id DESC LIMIT ?""",
+        (user_name, max(1, min(int(limit), 100))),
+    )

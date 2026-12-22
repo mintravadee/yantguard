@@ -7,10 +7,6 @@ from app.governance.db import get_conn, init_db
 
 KEY_PREFIX = "yg-"
 
-# The two built-in providers. Providers the company adds in the dashboard come from known_providers().
-KNOWN_PROVIDERS = ("gemini", "groq")
-
-
 def known_providers() -> tuple:
     from app.governance import providers  # imported here: providers.py imports this module
     return providers.known_providers()
@@ -98,6 +94,9 @@ def authenticate(key):
     """Return {'user': ..., 'department': ...} for a valid key, otherwise None."""
     if not key or not isinstance(key, str):
         return None
+    if key.startswith("ygs_"):      # a sign-in session (email + password), see accounts.py
+        from app.governance import accounts
+        return accounts.session_user(key)
     init_db()
     with get_conn() as conn:
         row = conn.execute(
@@ -116,6 +115,7 @@ def list_users():
     with get_conn() as conn:
         rows = conn.execute(
             """SELECT u.name AS user, d.name AS department, u.is_active AS active,
+                      (SELECT l.email FROM user_logins l WHERE l.user_id = u.id) AS email,
                       (SELECT COUNT(*) FROM api_keys k
                         WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS active_keys,
                       (SELECT group_concat(k.key_prefix, ', ') FROM api_keys k

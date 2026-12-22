@@ -30,6 +30,8 @@ governance code can be developed independently.
 | `app/governance/request_log.py` | Middleware: key check, permission check, logging |
 | `scripts/` | Launchers and admin tools |
 | `app/dashboard/` | Usage and cost dashboard served by the gateway at `/dashboard` (plain HTML/JS, no extra server) |
+| `app/governance/accounts.py` | Employee sign-up, admin approval, email + password sign-in and session tokens |
+| `app/userapp/` | User page served at `/app`: an employee signs in with their API key, asks questions and sees their own usage (plain HTML/JS) |
 | `desktop/` | Desktop app: starts the gateway and shows the dashboard in a window (pywebview); PyInstaller recipe |
 
 ## Data (SQLite, `data/yantguard.db`)

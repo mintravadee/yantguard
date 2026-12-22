@@ -1,6 +1,6 @@
 # AGENTS.md — YantGuard
 
-Status: ACTIVE v0.4.1 — Last reviewed: 2026-12-20
+Status: ACTIVE v0.4.1.1 — Last reviewed: 2026-12-21
 
 Read this file and `SPEC.md` before any work. If they conflict with each other or with a chat instruction, STOP and ask.
 This file applies to every AI tool. Personal or tool-specific files may add detail but NEVER relax these rules.
@@ -15,7 +15,7 @@ This file applies to every AI tool. Personal or tool-specific files may add deta
 ## 2. Project facts (verify, do not assume)
 
 - AI governance gateway + desktop app. Python 3.11, FastAPI, Uvicorn, SQLite (`data/yantguard.db`), `pywebview`, PyInstaller (`desktop/yantguard.spec`). Code in `app/`, tests in `tests/`.
-- Source of truth: `SPEC.md` (requirements), `docs/decisions/` (architecture). GitHub issues track the work; their acceptance criteria must match `SPEC.md`.
+- Source of truth: `SPEC.md` (requirements), `docs/ARCHITECTURE.md` (architecture). GitHub issues track the work; their acceptance criteria must match `SPEC.md`.
 
 ```bash
 # Windows (baseline)
@@ -54,24 +54,70 @@ Before approval you may only read files and run read-only commands: `ls`, `cat`,
 
 ## 5. Branches, review, and merge flow
 
-- One task = one branch (`feature/…`, `fix/…`, `docs/…`), opened as a Pull Request (PR) into `dev`.
+**Quick guide: where to work**
+
+| Situation | Branch | New branch on GitHub? | How it reaches `dev` |
+| --- | --- | --- | --- |
+| Min's solo normal work, easy bug | `min` | No (same branch) | PR `min → dev` |
+| Combining `min` + `jin` only (Jin has finished on `jin`) | `merge-check` | No (same `merge-check`) | 3-step flow below, then PR `merge-check → dev` |
+| Hard bug in unmerged work on your personal branch, tested by you only | `fix/...` (local only) | No (merge back into your personal branch) | With the next PR from your personal branch (or through `merge-check`) |
+| Bug already in `dev`, docs change, `ruff` sweep, or new work while a PR or `merge-check` is open | `fix/...`, `docs/...`, `chore/...`, `feat/...` | Yes (push) | PR new branch → `dev`; resolve any conflicts on this branch against `dev` |
+| Bug in unmerged work on `min` that Jin must test on Windows | `fix/...` | Yes (push so Jin can test it) | After Jin's test passes: `git merge --ff-only fix/...` into `min` (or a regular merge if `min` moved), then delete the local and remote `fix/...` branch (explicit approval naming the branch) |
+
+> **Windows check:** No GitHub label needed. Whenever a change touches Windows files (`.bat`, `.ps1`, `yantguard.spec`) or Windows-specific behavior, write a short **Windows test note** including **(1) what changed and which files**, **(2) exact commands/steps to test**, and **(3) why this check is needed** — put it in the PR description (or in chat if there is no PR yet) so Min can review it with Jin in the meeting.
+>
+> **After every merge** (`merge-check` combine, or a PR merged into `dev`), the agent gives Min a **Windows check summary** to go through with Jin: for each item, (1) the function or feature to check, with `file:line`, (2) the exact steps or commands to run on Windows, (3) the expected result, and (4) why it needs a Windows check. If nothing touches Windows, say "No Windows check needed" and why. End the summary with a **Jin sync** reminder: on `jin`, run `git fetch origin` then `git merge --ff-only origin/dev` (a regular merge if it refuses).
+
+**Branch model** (keep the history to one direction: work branch → PR → `dev` → back to the work branch)
+
+| Branch | Lives | Used for | Goes into |
+| --- | --- | --- | --- |
+| `min` (personal) | Long | Min's normal work and easy bugs (cause known, one clear change) | PR `min → dev`, or merged into `merge-check` |
+| `jin` (personal) | Long | Jin's work | Merged into `merge-check` (never a PR straight from `jin` into `dev`) |
+| `merge-check` | Long | **Only** for combining `min` + `jin`, and resolving the conflicts between them (3-step flow below) | PR `merge-check → dev` |
+| `fix/<short-name>` | Short | Hard bugs (see below) | PR into `dev`, or merged back into the personal branch |
+| `feat/<short-name>` | Short | Unrelated work while a PR or `merge-check` is open; risky or throwaway experiments | PR into `dev` |
+| `docs/<short-name>` | Short | Changes to `AGENTS.md` / `SPEC.md` (section 10) | PR into `dev` |
+| `chore/<short-name>` | Short | `ruff --fix`, formatting, pure moves or renames | PR into `dev` |
+
+- **Min's solo work:** work on `min` and open a PR `min → dev`.
+- **Jin's work on `jin`** always goes through `merge-check`, never straight into `dev`.
+- **Exception, Jin's bug fixes in `dev`:** Jin may fix a bug already in `dev` on `fix/<short-name>` and open a PR into `dev` when the bug is in the Windows system (Windows files or Windows-specific behavior) or in his own task's code.
+- **NEVER open a PR into `min`, `jin` or `merge-check`.** Sync these branches from `dev`. Merge `min` and `jin` into `merge-check` in step 1 below. Merge a `fix/...` branch back into the relevant personal branch as described under "Hard bug" and in the Quick guide. For a Windows failure covered by "Windows test fails", Min merges Jin's `fix/...` branch into `merge-check`.
+- **`merge-check` 3-step flow** (**only** for combining `min` + `jin`, when Jin has finished his work on `jin`):
+  1. **Update and combine:** Run `git fetch origin`, then on `merge-check` run `git merge --ff-only origin/dev`. If either command fails, STOP and report. After a successful merge, compare the commit IDs from `git rev-parse HEAD` and `git rev-parse origin/dev`. If they differ, STOP and report the outstanding commits from `git log --oneline origin/dev..HEAD`. When the IDs match, merge BOTH `min` and `jin` into `merge-check` and resolve any conflicts here (see "Merge conflicts").
+  2. **Fix and test locally on `merge-check`:** run the tests and `ruff check .` there. While `merge-check` is active, do NOT commit new unrelated work to `min`; use `feat/<short-name>` instead.
+  3. **CI, then merge:** push `merge-check` and open a Draft PR `merge-check → dev`. CI must pass 3/3 (Lint Ubuntu, Test macOS, Test Windows). If it fails, fix on `merge-check` and push again. When green and reviewed, mark it ready and merge into `dev`.
+- **`merge-check` rules:**
+  - One combine at a time. Owned by the merge-conflict resolver (Min); Jin does not push to it.
+  - **Windows test fails (step 2 or 3):** the owner fixes it. Windows-specific and not part of Min's task: Jin fixes it on `fix/<short-name>` and Min merges that branch into `merge-check`. Otherwise (Min's task or files): Min fixes it on `merge-check`.
+  - NEVER leave unfinished work on it: finish the PR into `dev`, or reset it to `dev` only with explicit approval naming the command.
+- **Standalone PRs** (`min → dev`, `fix/...`, `feat/...`, `docs/...`, `chore/...`): resolve conflicts on the PR's own branch against `dev` (`git fetch origin`, then `git merge origin/dev`, resolve, test, push). Never move them to `merge-check`.
+- **Merge method:** PRs from `min` and `merge-check` into `dev` use a regular **Merge commit**, never squash or rebase, so the personal branches can fast-forward afterwards.
+- **Sync after merge:** after a PR merges into `dev`, update each long branch (`min`, `jin`, `merge-check`) with `git fetch origin` then `git merge --ff-only origin/dev`. If it refuses, that branch has commits `dev` does not have: make a regular merge (`git merge origin/dev`) and say so.
+- **Hard bug** = cause unknown, several files or a hot file, OS-specific, or one fix attempt already failed. Fix it on a `fix/<short-name>` branch:
+  - Bug already in `dev`: branch from `dev`, PR into `dev`, then sync your personal branch.
+  - Bug only in your unmerged work: branch from your personal branch, then `git merge --ff-only fix/<short-name>` back into it (or a regular merge if the personal branch moved).
+  - A failed attempt is thrown away by deleting the fix branch (see "Git safety").
+- **Branch protection** (GitHub Ruleset on `min`, `jin`, `merge-check`): **Restrict deletions** + **Block force pushes**, so automatic branch deletion never removes them. Do NOT block direct pushes to them: they receive work by direct push, and PRs into them are not used.
+- **Deleting branches:** short branches with a merged PR are deleted automatically by GitHub. Deleting a local branch, or a remote branch without a PR, needs explicit user approval naming the branch.
 - A GitHub Ruleset is enabled on `dev`: all changes MUST go through a Pull Request (PR) before merging into `dev` (never push directly to `dev` or `main`). The PR is where review and the macOS/Windows test results are recorded before code enters `dev`.
 - State which AI tool wrote and which reviewed (for example "written with Codex, reviewed with Claude").
 - Authors never review their own change. If the only tool available is the same one, review in a NEW read-only session with no shared context, start from the diff and the issue only, and write "same-tool review" in the PR.
 
 **Two PR tracks** (CI already runs lint plus tests on macOS and Windows for every PR; these tracks are about what CI cannot check)
 - **General changes:** open a PR into `dev`. CI must be green and the other member must approve; then Min merges.
-- **Changes CI cannot verify** — the desktop build and runtime (`desktop/yantguard.spec`, `scripts/build_desktop.*`, `pywebview` window), file permissions such as `secret.key`, or anything that only shows up in a real run: label the PR `needs-windows-check`. When fixing a Windows failure, add a PR comment with the Windows error message. Then:
+- **Changes CI cannot verify** — the desktop build and runtime (`desktop/yantguard.spec`, `scripts/build_desktop.*`, `pywebview` window), file permissions such as `secret.key`, or anything that only shows up in a real run: write a **Windows test note** in the PR description (see "Windows check" under the Quick guide). When fixing a Windows failure, add a PR comment with the Windows error message. Then:
   1. Jin runs it on Windows and records the command and result.
   2. Min runs it on macOS where relevant.
   3. Merge only once CI is green and both members' manual results are recorded.
-- Nothing goes from `dev` to `main` until CI is green for that content and any `needs-windows-check` item has Jin's recorded Windows result.
+- Nothing goes from `dev` to `main` until CI is green for that content and every Windows test note has Jin's recorded Windows result.
 
 **Git safety**
 - NEVER run destructive Git commands without explicit user approval naming the command: `git reset --hard`, `git checkout -- <file>`, `git clean`, `git stash`, `git push --force`, shared-branch `git rebase`, branch deletion.
 - Do not discard uncommitted work. Keep local edits and apply changes on top.
 
-**Pre-merge check**
+**Pre-merge**
 1. `git status` clean; `git fetch origin`.
 2. List files changed by the PR and by `dev` since the branch point. Overlap = conflict risk; name the files.
 3. Only if step 2 found overlapping files: dry run in a separate clone or worktree — `git merge --no-commit --no-ff <pr-branch>`, `git status`, then `git merge --abort`. NEVER leave a dry run half-finished.
@@ -87,7 +133,7 @@ Before approval you may only read files and run read-only commands: `ls`, `cat`,
    - NEVER silently drop either side's work.
 4. Wait for "Approve" before writing the resolution; then run tests and lint.
 5. Escalate to Jin when the conflict touches Windows-specific code (`*.bat`, `*.ps1`, `desktop/yantguard.spec`, OS paths, OS-specific libraries).
-6. Conflicts in more than 2 files, or in a hot file (`app/governance/db.py`, `app/dashboard/routes.py`, `requirements/*.txt`, `SPEC.md`, `AGENTS.md`): resolve on a separate branch, not directly on `dev`. Jin reads the resolution diff and runs tests on Windows BEFORE it is merged into `dev`.
+6. Conflicts between `min` and `jin`: resolve on `merge-check` with the 3-step flow (see "Branch model"). Conflicts in a standalone PR: resolve on that PR's own branch against `dev`. Either way, if they are in more than 2 files, or in a hot file (`app/governance/db.py`, `app/dashboard/routes.py`, `requirements/*.txt`, `SPEC.md`, `AGENTS.md`), Jin reads the resolution diff and runs tests on Windows (step 2, on the Draft PR in step 3, or on the standalone PR) BEFORE it is merged into `dev`.
 7. Record "conflict resolved" and the files affected in the PR.
 
 **Windows verification on `dev`**
@@ -97,7 +143,7 @@ Before approval you may only read files and run read-only commands: `ls`, `cat`,
 - A Windows fix must keep the baseline: no removing or weakening Windows scripts or tests.
 
 **Preventing long conflicts**
-- Keep branches short (merge within 1-2 days). Each member SHOULD merge `dev` into their branch before opening a PR.
+- Get work into `dev` at least every 1-2 days (PR `min → dev`, or a `merge-check` combine once Jin finishes on `jin`); keep short branches short. Each member SHOULD bring their branch up to date with `dev` first (`git fetch origin`, then `git merge --ff-only origin/dev`, or a regular merge if it refuses).
 - One concern per PR. Pure moves/renames, formatting, import sorting, and `ruff --fix` sweeps go in their own PR, merged immediately, never mixed with logic changes.
 - Before planning edits, compare your intended files with files changed on `dev` (`git diff --name-only HEAD...origin/dev`). Overlap with the other member's open work: say so in the plan.
 - Large structural changes (for example reorganising for Windows): both members merge open work first; the other avoids those files meanwhile.
@@ -123,6 +169,7 @@ One line per item, simple words:
 - **Verify:** exact command, OS, and the real result (pass/fail, counts).
 - **Not checked:** especially "Windows not verified" / "macOS not verified".
 - **Follow-ups:** open questions; an issue number for anything unfinished.
+- **After a merge** (`merge-check` combine, or a PR merged into `dev`): add the Windows check summary from section 5 ("Windows check"), ending with the Jin sync reminder.
 
 NEVER say "tests pass" unless you ran them and show the result. For an issue, mark each acceptance criterion done / not done / not tested, with evidence (`file:line` or commit).
 
@@ -143,7 +190,7 @@ Same correctness and safety, fewer tokens. Sections 3 and 6 always win.
 - [ ] Plan approved; only approved files changed
 - [ ] Tests and `ruff check .` pass locally, with command and result shown
 - [ ] CI green on all three jobs (Lint Ubuntu, Test macOS, Test Windows)
-- [ ] Anything CI cannot verify (desktop build, `pywebview`, file permissions) labelled `needs-windows-check` and checked by Jin
+- [ ] Anything CI cannot verify (desktop build, `pywebview`, file permissions) has a Windows test note and was checked by Jin
 - [ ] No secrets, debug code, or line-ending churn
 - [ ] Reviewed by someone other than the author
 - [ ] Every issue acceptance criterion marked done / not tested; unfinished work has an issue number
@@ -163,3 +210,4 @@ Same correctness and safety, fewer tokens. Sections 3 and 6 always win.
 | 2026-12-18 | v0.3: token budget section | PM / Antigravity |
 | 2026-12-20 | v0.4: roles per team (Min owner / Jin Windows baseline), two PR tracks, merge/conflict flow, CI gates, token budget, rule-change policy | Min / Jin (drafted with Claude) |
 | 2026-12-20 | v0.4.1: [PM DECISION] items are team decisions | Min |
+| 2026-12-21 | v0.4.1.1: section 5 branch model (personal branches, `merge-check` 3-step flow, short `fix/` `feat/` `docs/` `chore/` branches, sync with `--ff-only`, merge commits; `merge-check` only for combining `min` + `jin` while standalone PRs resolve conflicts on their own branch; `merge-check` step 1 checks commit IDs), section 2 `docs/ARCHITECTURE.md` path fixed, Windows test note, Windows check summary with Jin sync reminder after every merge (sections 5 and 7), section 9 updated to match | Min |
