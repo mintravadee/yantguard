@@ -197,8 +197,9 @@ def _active_prices(provider, model):
     try:
         price = pricing_versions.get_price(provider, model)
     except pricing_versions.PriceNotFound:
-        return {"price_in": None, "price_out": None}
-    return {"price_in": float(price["input_price"]), "price_out": float(price["output_price"])}
+        return {"price_in": None, "price_out": None, "price_source": None}
+    return {"price_in": float(price["input_price"]), "price_out": float(price["output_price"]),
+            "price_source": price["source"]}
 
 
 def model_prices(provider: str) -> dict:
@@ -215,6 +216,23 @@ def model_prices(provider: str) -> dict:
             continue
         prices[model] = (price["input_price"], price["output_price"])
     return prices
+
+
+# ---------------------------------------------------------------- test results
+def record_test(name: str, ok: bool, result: str, message: str) -> None:
+    init_db()
+    with get_conn() as conn:
+        conn.execute("""INSERT INTO provider_tests (provider, ok, result, message) VALUES (?, ?, ?, ?)
+                        ON CONFLICT(provider) DO UPDATE SET ok=excluded.ok, result=excluded.result,
+                          message=excluded.message, tested_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')""",
+                     (name, int(ok), result[:60], message[:300]))
+
+
+def last_tests() -> dict:
+    init_db()
+    with get_conn() as conn:
+        return {r["provider"]: {"ok": bool(r["ok"]), "result": r["result"], "message": r["message"], "at": r["tested_at"]}
+                for r in conn.execute("SELECT * FROM provider_tests")}
 
 
 # ---------------------------------------------------------------- changing
@@ -280,6 +298,7 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
             (name, label, kind, base_url, model, key_enc,
              float(price_in) if price_in is not None else None,
              float(price_out) if price_out is not None else None))
+        conn.execute("DELETE FROM provider_tests WHERE provider = ?", (name,))  # it says nothing about the new settings
     apply_to_environment()
     return name
 
@@ -326,6 +345,7 @@ def delete_provider(name) -> None:
         if conn.execute("SELECT 1 FROM providers WHERE name = ?", (name,)).fetchone() is None:
             raise GovernanceError(f"Provider '{name}' has no saved settings.")
         conn.execute("DELETE FROM providers WHERE name = ?", (name,))
+        conn.execute("DELETE FROM provider_tests WHERE provider = ?", (name,))
         if name not in BUILTIN:
             conn.execute("DELETE FROM department_providers WHERE provider = ?", (name,))
     apply_to_environment()

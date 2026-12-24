@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.gateway import groq_client, openai_compat
+from app.gateway import groq_client, model_list, openai_compat
 from app.governance import db, pricing, providers, users
 from app.governance.users import GovernanceError
 from app.main import app
@@ -401,3 +401,65 @@ def test_groq_selective_retry(monkeypatch, status, expected_calls):
     monkeypatch.setattr(groq_client, "generate", generate)
     assert gateway("groq").status_code >= 400
     assert len(calls) == expected_calls
+
+
+# ------------------------------------------------------------ saved test results
+
+def listed(admin, name):
+    return next(p for p in admin.get(f"{API}/providers").json()["providers"] if p["name"] == name)
+
+
+def add_fake(admin, fake, **extra):
+    body = {"name": "fakeai", "label": "Fake AI", "base_url": fake, "model": "m1", "api_key": SECRET, "new": True, **extra}
+    assert admin.post(f"{API}/providers", json=body).status_code == 200
+
+
+def test_the_last_test_result_is_kept_until_the_settings_change(admin, fake):
+    add_fake(admin, fake)
+    assert listed(admin, "fakeai")["test"] is None
+    admin.post(f"{API}/providers/fakeai/test")
+    saved = listed(admin, "fakeai")["test"]
+    assert saved["ok"] is True and saved["result"] == "Working" and saved["at"]
+    Fake.status = 401
+    admin.post(f"{API}/providers/fakeai/test")
+    saved = listed(admin, "fakeai")["test"]
+    assert saved["ok"] is False and saved["result"] == "Key rejected"
+    assert SECRET not in str(saved)
+    add_fake(admin, fake, new=False, api_key="another-key-1234")
+    assert listed(admin, "fakeai")["test"] is None
+
+
+@pytest.mark.parametrize(("status", "code", "result"), [
+    (401, None, "Key rejected"), (402, None, "No credit left"), (429, "insufficient_quota", "No credit left"),
+    (429, None, "Busy or out of quota"), (404, None, "Model not found"), (418, None, "Not working")])
+def test_failed_tests_are_named_in_plain_words(admin, fake, status, code, result):
+    add_fake(admin, fake)
+    Fake.status, Fake.code = status, code
+    admin.post(f"{API}/providers/fakeai/test")
+    assert listed(admin, "fakeai")["test"]["result"] == result
+
+
+def test_a_provider_that_is_down_and_a_removed_one(admin, fake):
+    add_fake(admin, fake, base_url="http://127.0.0.1:9/v1")
+    admin.post(f"{API}/providers/fakeai/test")
+    assert listed(admin, "fakeai")["test"]["result"] == "Cannot be reached"
+    admin.post(f"{API}/providers/fakeai/delete")
+    assert "fakeai" not in providers.last_tests()
+
+
+def test_cost_this_month_and_where_a_price_came_from(admin, fake):
+    add_fake(admin, fake)
+    row = listed(admin, "fakeai")
+    assert row["price_in"] is None and row["price_source"] is None
+    assert row["month"] == {"cost_usd": 0, "requests": 0, "last_answer": None}
+    add_fake(admin, fake, new=False, price_in=1, price_out=2)
+    assert listed(admin, "fakeai")["price_source"] == "manual"
+    assert gateway("fakeai").status_code == 200
+    month = listed(admin, "fakeai")["month"]
+    assert month["requests"] == 1 and month["cost_usd"] == pytest.approx(0.002) and month["last_answer"]
+
+
+def test_checking_a_key_also_tells_known_prices(admin, fake, monkeypatch):
+    monkeypatch.setattr(model_list, "GROQ_BASE", fake)
+    r = admin.post(f"{API}/providers/discover", json={"name": "groq", "api_key": "gsk-test-1234567"}).json()
+    assert r["ok"] and r["prices"]["openai/gpt-oss-20b"] == {"in": 0.075, "out": 0.3}

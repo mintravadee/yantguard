@@ -14,12 +14,13 @@ import secrets
 import sqlite3
 
 from app.governance import admins
-from app.governance.db import get_conn, init_db
-from app.governance.users import GovernanceError, create_user, hash_key
+from app.governance.db import get_conn, get_setting, init_db, set_setting
+from app.governance.users import GovernanceError, create_user, delete_unused_user, hash_key
 
 SESSION_HOURS = 12
 SESSION_PREFIX = "ygs_"
 EMAIL = re.compile(r"^[^@\s]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,}$")
+DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}")
 _NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
 
 
@@ -32,14 +33,33 @@ class LoginError(GovernanceError):
 
 
 def signup_enabled() -> bool:
-    return os.getenv("YANTGUARD_SIGNUP", "true").strip().lower() not in ("0", "false", "no")
+    saved = get_setting("signup")
+    if saved is None:
+        saved = os.getenv("YANTGUARD_SIGNUP", "true")
+    return saved.strip().lower() not in ("0", "false", "no")
+
+
+def signup_domain() -> str:
+    """The only email domain that is accepted, or "" for any."""
+    saved = get_setting("signup_domain")
+    if saved is None:
+        saved = os.getenv("YANTGUARD_SIGNUP_DOMAIN", "")
+    return saved.strip().lower().lstrip("@")
+
+
+def save_signup_rules(enabled: bool, domain) -> None:
+    domain = str(domain or "").strip().lower().lstrip("@")
+    if domain and not DOMAIN.fullmatch(domain):
+        raise GovernanceError("Enter a domain such as company.com, or leave it empty.")
+    set_setting("signup", "true" if enabled else "false")
+    set_setting("signup_domain", domain)
 
 
 def clean_email(email) -> str:
     email = (email or "").strip().lower() if isinstance(email, str) else ""
     if len(email) > 254 or not EMAIL.match(email):
         raise GovernanceError("Enter a valid email address.")
-    domain = os.getenv("YANTGUARD_SIGNUP_DOMAIN", "").strip().lower().lstrip("@")
+    domain = signup_domain()
     if domain and not email.endswith("@" + domain):
         raise GovernanceError(f"Use your company email address (@{domain}).")
     return email
@@ -113,7 +133,20 @@ def reject_signup(signup_id: int) -> str:
     return row["email"]
 
 
-# ---------------------------------------------------------------- admin: give an existing user a login
+# ---------------------------------------------------------------- admin: give a user a login
+def add_person(name: str, department: str, email) -> str:
+    """Create a user who signs in with an email. Returns the password, which is not kept anywhere.
+    If the email cannot be used, no user is left behind."""
+    email, password = clean_email(email), admins.new_password()
+    create_user(name, department)
+    try:
+        set_login(name.strip(), email, password)
+    except Exception:
+        delete_unused_user(name.strip())
+        raise
+    return password
+
+
 def set_login(user_name: str, email, password) -> None:
     """Create or replace the email + password of a user. Their open sessions end."""
     email = clean_email(email)
@@ -126,6 +159,7 @@ def set_login(user_name: str, email, password) -> None:
         taken = conn.execute("SELECT user_id FROM user_logins WHERE email = ?", (email,)).fetchone()
         if taken and taken["user_id"] != user["id"]:
             raise GovernanceError("This email belongs to another user.")
+        conn.execute("DELETE FROM signups WHERE email = ? AND status = 'rejected'", (email,))  # the admin decided again
         if conn.execute("SELECT 1 FROM signups WHERE email = ?", (email,)).fetchone():
             raise GovernanceError("This email has a sign-up request. Approve or reject that request first.")
         try:
@@ -198,6 +232,28 @@ def session_user(token):
                 WHERE s.token_hash = ? AND s.expires_at > {_NOW} AND u.is_active = 1""",
             (hash_key(token.strip()),)).fetchone()
     return dict(row) if row else None
+
+
+def change_password(user_name: str, current, new, keep_token=None) -> None:
+    """A signed-in employee changes their own password. Other open sessions end; the one in use (keep_token) stays."""
+    init_db()
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT u.id AS id, l.password_hash AS ph FROM users u JOIN user_logins l ON l.user_id = u.id
+               WHERE u.name = ? AND u.is_active = 1""", (user_name,)).fetchone()
+    if row is None:
+        raise GovernanceError("This account signs in with an API key, not a password. Ask your administrator.")
+    if not isinstance(current, str) or not admins.check_password(current[:200], row["ph"]):
+        raise GovernanceError("Your current password is wrong.")
+    if current == new:
+        raise GovernanceError("Choose a password that is different from the current one.")
+    admins._check_new_password(new)
+    with get_conn() as conn:
+        conn.execute("UPDATE user_logins SET password_hash = ? WHERE user_id = ?", (admins.hash_password(new), row["id"]))
+        if isinstance(keep_token, str) and keep_token.startswith(SESSION_PREFIX):
+            conn.execute("DELETE FROM user_sessions WHERE user_id = ? AND token_hash != ?", (row["id"], hash_key(keep_token.strip())))
+        else:
+            conn.execute("DELETE FROM user_sessions WHERE user_id = ?", (row["id"],))
 
 
 def logout(token) -> None:

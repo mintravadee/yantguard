@@ -1,10 +1,13 @@
 """SQLite storage for Yant Guard governance data (Step 2: request log)."""
+import logging
 import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
 from app.paths import REPO_ROOT, data_dir  # noqa: F401  (REPO_ROOT kept for older imports)
+
+logger = logging.getLogger(__name__)
 
 
 def db_path() -> Path:
@@ -81,6 +84,15 @@ CREATE TABLE IF NOT EXISTS security_rules (
     action TEXT NOT NULL CHECK (action IN ('mask', 'block', 'off'))
 );
 
+-- The company's own words and codes to look for (one per line in `words`, # = any digit). See security.py.
+CREATE TABLE IF NOT EXISTS custom_rules (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    words      TEXT NOT NULL,
+    action     TEXT NOT NULL CHECK (action IN ('mask', 'block', 'off')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
 -- Step 7: what the filter found. Never stores the sensitive value or the prompt.
 CREATE TABLE IF NOT EXISTS audit_log (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -139,6 +151,27 @@ CREATE TABLE IF NOT EXISTS user_sessions (
     expires_at TEXT NOT NULL
 );
 
+-- v0.3.1: each employee's saved chats (YantChat sidebar). title and content are encrypted (see chats.py). Only the owner can read them through /app/api/chats.
+CREATE TABLE IF NOT EXISTS chats (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users (id),
+    title      TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_chats_user ON chats (user_id, updated_at);
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id    INTEGER NOT NULL REFERENCES chats (id) ON DELETE CASCADE,
+    role       TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    content    TEXT NOT NULL,
+    provider   TEXT,
+    model      TEXT,
+    tokens     INTEGER,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_chat ON chat_messages (chat_id, id);
+
 -- v0.2: AI providers the company uses. API keys are stored encrypted, never in plain text.
 CREATE TABLE IF NOT EXISTS providers (
     name        TEXT PRIMARY KEY,
@@ -150,6 +183,21 @@ CREATE TABLE IF NOT EXISTS providers (
     price_in    REAL,
     price_out   REAL,
     updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- What the last "Test" of each provider said (never a key or an answer). Cleared when the provider is changed.
+CREATE TABLE IF NOT EXISTS provider_tests (
+    provider  TEXT PRIMARY KEY,
+    ok        INTEGER NOT NULL,
+    result    TEXT NOT NULL,
+    message   TEXT NOT NULL,
+    tested_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- Choices made on the Settings page. A row here wins over the matching variable in .env.
+CREATE TABLE IF NOT EXISTS app_settings (
+    name  TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 
 -- Only a SHA-256 hash of each key is stored; the key itself is shown once at creation.
@@ -164,12 +212,42 @@ CREATE TABLE IF NOT EXISTS api_keys (
 """
 
 
+_checked_for_old_chats: set = set()  # database files this process has already looked at
+
+
 def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(SCHEMA)
         from app.governance.pricing_migration import upgrade
 
         upgrade(conn)
+    _encrypt_old_chats()
+
+
+def _encrypt_old_chats() -> None:
+    path = str(db_path())
+    if path in _checked_for_old_chats:
+        return
+    _checked_for_old_chats.add(path)  # first: encrypting reads the key file, which must not start this again
+    from app.governance import chats
+    try:
+        chats.encrypt_old_chats()
+    except Exception as exc:  # old chats stay readable and the gateway keeps working; the next start tries again
+        logger.error("Could not encrypt older saved chats (%s)", type(exc).__name__)
+
+
+def get_setting(name: str) -> str | None:
+    init_db()
+    with get_conn() as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE name = ?", (name,)).fetchone()
+    return row["value"] if row else None
+
+
+def set_setting(name: str, value: str) -> None:
+    init_db()
+    with get_conn() as conn:
+        conn.execute("""INSERT INTO app_settings (name, value) VALUES (?, ?)
+                        ON CONFLICT(name) DO UPDATE SET value = excluded.value""", (name, value))
 
 
 def log_request(
@@ -186,7 +264,7 @@ def log_request(
     user_name=None,
     cost_usd=None,
 ) -> None:
-    """Insert one row. Prompt text is never stored."""
+    """Insert one row of the request log. It never holds prompt text."""
     with get_conn() as conn:
         conn.execute(
             """INSERT INTO requests
