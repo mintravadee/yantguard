@@ -464,20 +464,6 @@ The file `tests/test_validation.py` contains twelve automated tests:
 11. `test_valid_dataset_passes` — Checks that valid records pass validation.
 12. `test_zero_cost_is_accepted` — Checks that a confirmed zero cost is accepted.
 
-### Manual Verification Checklist
-
-The following areas require additional verification. Record results here after performing each check.
-
-| Test area | What to verify | Current status |
-|---|---|---|
-| JSON report accuracy | Compare summary counts and error details with actual CSV records for the current 1,000-record run. | Completed for current run |
-| Original dataset preservation | Compare file checksums before and after validation. | Completed |
-| Failed requests | Confirm a failed request with otherwise valid fields is accepted. | Needs additional testing |
-| Incorrect status combinations | Confirm inconsistent `status_code` and `success` values are rejected. | Needs additional testing |
-| Output path safety | Confirm generated files cannot be written outside the permitted project directory. | Code review finding |
-| Partial unknown token usage | Check a record where only one token count is unknown. | Code review finding |
-| Cross-file duplicate detection | Check whether the same request ID appearing in both CSV files is detected. | Improvement needed |
-
 ## 12. Actual Testing Results
 
 ### Dataset Generation
@@ -636,9 +622,19 @@ Original dataset preservation was also verified using SHA-256 checksums before a
 
 Further checks, including cross-file duplicate detection and failed-request/status combinations, remain separate verification and improvement activities.
 
-## 13. Known Limitations
+## 13. Known Limitations and Remaining Review Items
 
-The current toolkit has some limitations that require further testing or improvement.
+The following items have been identified for further improvement or consideration before final handover.
+
+| Area | Recommended action | Status |
+|---|---|---|
+| Failed requests | Add a test confirming valid failed requests are accepted. | Recommended |
+| Incorrect status combinations | Add a test confirming inconsistent `status_code` and `success` values are rejected. | Recommended |
+| Output path safety | Restrict generated files to the permitted project directory. | Code improvement |
+| Partial unknown token usage | Add a test for records where only one token count is unknown. | Code improvement |
+| Cross-file duplicate detection | Check request ID uniqueness across both CSV files. | Important improvement |
+
+These items are separate from the completed automated testing, JSON report comparison, and original dataset preservation verification.
 
 ### Generator Code Review Findings
 
@@ -650,14 +646,7 @@ The review of `generate_data.py` identified:
 
 These are review findings. They have not yet been implemented or retested.
 
-### Remaining Verification Areas
-
-1. Failed requests and incorrect status combinations need additional tests.
-2. The validator currently checks duplicate request IDs separately within each CSV file rather than across both datasets.
-3. The small dataset modes do not include every invalid-data category. The 1,000-record mode includes all ten planned invalid categories.
-4. The invalid dataset validation status confirms that at least one error was detected. It does not by itself confirm that every deliberately invalid record was detected. The actual 1,000-record comparison is documented in Section 12.
-
-These limitations should be considered during testing and independent review.
+The validator currently checks duplicate request IDs separately within each CSV file. Checking uniqueness across both files remains an improvement.
 
 ## 14. Future Improvements
 
