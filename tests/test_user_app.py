@@ -25,7 +25,8 @@ def setup(monkeypatch):
     monkeypatch.setattr(groq_client, "generate", fake("groq"))
     monkeypatch.setattr(gemini_client, "generate", fake("gemini"))
     providers.save_provider("groq", model="openai/gpt-oss-20b", api_key="gsk_secret_key_1111")
-    providers.save_provider("gemini", model="gemini-flash-lite-latest", api_key="AIza_secret_key_2222")
+    providers.save_provider("gemini", model="gemini-flash-lite-latest", api_key="AIza_secret_key_2222",
+                            price_in=1, price_out=2)  # deny by default: the model needs a price
     providers.save_provider("acme", base_url="https://api.acme.example/v1", model="acme-1", api_key="acme_secret_3333")
     for dept, user in (("Engineering", "alice"), ("Interns", "ivy")):
         users.create_department(dept)
