@@ -403,8 +403,8 @@ async function loadModels() {
   } catch (e) { setStatus(e.message, false); }
 }
 function editProvider(pv) {
-  const preset = PRESETS.find((x) => x.id === pv.name) ? pv.name : "custom";
-  setPreset(preset);
+  const want = pv.preset || pv.name;   // saved preset; the server falls back to the ID for older rows
+  setPreset(PRESETS.find((x) => x.id === want) ? want : "custom");
   $("pv-preset").disabled = true;
   $("pv-name").value = pv.name; $("pv-name").disabled = true;
   $("pv-url").value = pv.base_url || ""; $("pv-model").value = pv.model || "";
@@ -471,7 +471,7 @@ $("form-provider").addEventListener("submit", (ev) => {
     api_key: $("pv-key").value || null, price_in: num("pv-price-in"), price_out: num("pv-price-out"),
     new: !$("pv-preset").disabled };
   const preset = PRESETS.find((x) => x.id === $("pv-preset").value);
-  if (preset && !preset.custom) body.label = preset.label;
+  if (preset && !preset.custom && body.new) body.label = preset.label;   // editing keeps the saved label
   let saved = body.name;
   act(() => post("/providers", body).then((r) => { saved = r.name; return r; }),
       "Provider saved. Testing it ...").then((ok) => {

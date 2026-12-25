@@ -177,6 +177,7 @@ def list_providers() -> list:
             "configured": bool(saved or env_key),
             "key_source": "dashboard" if saved else (".env" if env_key else None),
             "key_hint": mask(saved or env_key),
+            "preset": (row or {}).get("preset") or name,   # NULL = older row: guess for display only
             **_active_prices(name, (row or {}).get("model") or os.getenv(spec["model_env"]) or spec["default_model"]),
         })
     for name, row in rows.items():
@@ -188,6 +189,7 @@ def list_providers() -> list:
             "name": name, "label": row["label"], "kind": "openai", "base_url": row["base_url"],
             "model": row["model"], "configured": bool(key or local),
             "key_source": "dashboard" if key else None, "key_hint": mask(key),
+            "preset": row["preset"] or name,   # NULL = older row: guess for display only
             **_active_prices(name, row["model"]),
         })
     return out
@@ -219,8 +221,10 @@ def model_prices(provider: str) -> dict:
 
 # ---------------------------------------------------------------- changing
 def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
-                  price_in=None, price_out=None, created_by=None) -> str:
-    """Add or update a provider. A blank key is retained only for the same destination."""
+                  price_in=None, price_out=None, created_by=None, preset=None) -> str:
+    """Add or update a provider. A blank key is retained only for the same destination.
+    preset is stored only when the entry is first added; an update never changes it.
+    A blank label keeps the saved label."""
     init_db()
     name = (name or "").strip().lower()
     api_key = _clean_key(api_key)
@@ -229,6 +233,7 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
     if model and len(model) > 100:
         raise GovernanceError("The model name is too long.")
     existing = _rows().get(name)
+    stored = existing
 
     if name in BUILTIN:
         kind, base_url, label = "builtin", None, BUILTIN[name]["label"]
@@ -246,7 +251,7 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
             existing = None  # Credentials belong to the original destination.
         if not model:
             raise GovernanceError("Enter the model name this provider should use.")
-        label = (label or "").strip()[:60] or name.title()
+        label = (label or "").strip()[:60] or (stored["label"] if stored else name.title())
         if not api_key and not (existing and existing["api_key_enc"]) and not is_local(base_url):
             raise GovernanceError("Enter the API key.")
 
@@ -272,14 +277,15 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
                     pricing_versions.save_current(conn, name, priced_model, *PRICES[max(matches, key=len)],
                                                   source="fallback")
         conn.execute(
-            """INSERT INTO providers (name, label, kind, base_url, model, api_key_enc, price_in, price_out, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            """INSERT INTO providers (name, label, kind, base_url, model, api_key_enc, price_in, price_out, preset,
+                                       updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
                ON CONFLICT(name) DO UPDATE SET label=excluded.label, kind=excluded.kind,
                  base_url=excluded.base_url, model=excluded.model, api_key_enc=excluded.api_key_enc,
                  price_in=excluded.price_in, price_out=excluded.price_out, updated_at=excluded.updated_at""",
             (name, label, kind, base_url, model, key_enc,
              float(price_in) if price_in is not None else None,
-             float(price_out) if price_out is not None else None))
+             float(price_out) if price_out is not None else None, preset))
     apply_to_environment()
     return name
 
@@ -305,7 +311,7 @@ def add_provider(name, *, label=None, base_url=None, model=None, api_key=None,
         r["name"] == name and r["configured"] for r in list_providers()))
     if not in_use:
         return save_provider(name, label=label, base_url=base_url, model=model, api_key=key,
-                             price_in=price_in, price_out=price_out, created_by=created_by)
+                             price_in=price_in, price_out=price_out, created_by=created_by, preset=name)
     n = 2
     while f"{name}-{n}" in rows or f"{name}-{n}" in BUILTIN:
         n += 1
@@ -315,7 +321,7 @@ def add_provider(name, *, label=None, base_url=None, model=None, api_key=None,
     else:
         label = f"{(label or rows[name]['label'])[:50]} ({n})"
     return save_provider(new_name, label=label, base_url=base_url, model=model, api_key=key,
-                         price_in=price_in, price_out=price_out, created_by=created_by)
+                         price_in=price_in, price_out=price_out, created_by=created_by, preset=name)
 
 
 def delete_provider(name) -> None:
