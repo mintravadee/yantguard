@@ -62,7 +62,7 @@ def parse_optional_integer(value, field, errors):
     return parsed
 
 
-def validate_row(row, row_number, seen_ids):
+def validate_row(row, row_number, duplicate_ids):
     errors = []
     request_id = row.get("request_id", "").strip()
 
@@ -75,10 +75,8 @@ def validate_row(row, row_number, seen_ids):
         if not row.get(field, "").strip():
             errors.append(f"Required field '{field}' is empty.")
 
-    if request_id:
-        if request_id in seen_ids:
-            errors.append(f"Duplicate request_id: {request_id}.")
-        seen_ids.add(request_id)
+    if request_id and request_id in duplicate_ids:
+        errors.append(f"Duplicate request_id: {request_id}.")
 
     timestamp = row.get("timestamp", "")
 
@@ -188,7 +186,23 @@ def validate_file(path, expected_valid):
         if field not in headers
     ]
 
-    seen_ids = set()
+    request_id_counts = {}
+
+    for row in rows:
+        request_id = (row.get("request_id") or "").strip()
+
+        if request_id:
+            request_id_counts[request_id] = (
+                request_id_counts.get(request_id, 0) + 1
+            )
+
+    duplicate_ids = {
+        request_id
+        for request_id, count in request_id_counts.items()
+        if count > 1
+    }
+
+    record_errors = []
     record_errors = []
 
     if missing_columns:
@@ -246,7 +260,7 @@ def validate_file(path, expected_valid):
         errors = structural_errors + validate_row(
             clean_row,
             index,
-            seen_ids,
+            duplicate_ids,
         )
 
         if errors:
