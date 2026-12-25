@@ -336,7 +336,7 @@ They do not automatically guarantee that every error category or every deliberat
 
 The summary counts and individual error details should be compared with the actual CSV files before the report is treated as fully accurate.
 
-JSON report accuracy is still subject to further verification.
+The comparison for the current 1,000-record dataset is documented in Section 12.
 
 ## 9. Data Validation Rules
 
@@ -385,7 +385,7 @@ For example:
 
 Null values must not automatically be converted to zero.
 
-**Implementation note:** The data contract requires request ID uniqueness across the complete dataset. The current review notes that the validator checks duplicates separately within each CSV file. This remains an area for improvement.
+**Implementation note:** The data contract requires request ID uniqueness across the complete dataset. The current validator checks duplicates separately within each CSV file. Checking uniqueness across both files remains an improvement.
 
 ## 10. Example Valid and Invalid Records
 
@@ -470,14 +470,13 @@ The following areas require additional verification. Record results here after p
 
 | Test area | What to verify | Current status |
 |---|---|---|
-| JSON report accuracy | Compare summary counts and error details with actual CSV records. | Pending |
-| Original dataset preservation | Confirm validation does not modify either input CSV file. | Pending |
+| JSON report accuracy | Compare summary counts and error details with actual CSV records for the current 1,000-record run. | Completed for current run |
+| Original dataset preservation | Compare file checksums before and after validation. | Completed |
 | Failed requests | Confirm a failed request with otherwise valid fields is accepted. | Needs additional testing |
 | Incorrect status combinations | Confirm inconsistent `status_code` and `success` values are rejected. | Needs additional testing |
 | Output path safety | Confirm generated files cannot be written outside the permitted project directory. | Code review finding |
 | Partial unknown token usage | Check a record where only one token count is unknown. | Code review finding |
-
-These checks must only be marked complete after they have actually been performed.
+| Cross-file duplicate detection | Check whether the same request ID appearing in both CSV files is detected. | Improvement needed |
 
 ## 12. Actual Testing Results
 
@@ -532,7 +531,7 @@ python3 -m unittest discover -s research/data_engineering/tests -v
 The actual Terminal output confirmed:
 
 ```text
-Ran 19 tests in 0.018s
+Ran 19 tests in 0.019s
 
 OK
 ```
@@ -571,24 +570,71 @@ All twelve validation tests passed:
 - `test_valid_dataset_passes`
 - `test_zero_cost_is_accepted`
 
+### JSON Report Accuracy Verification
+
+The generated `quality_report.json` was compared with the expected results for the 1,000-record dataset.
+
+**Expected results compared with actual results:**
+
+| Measurement | Expected | Actual |
+|---|---:|---:|
+| Total records | 1,000 | 1,000 |
+| Valid records | 900 | 900 |
+| Invalid records | 100 | 100 |
+| Valid dataset rows with errors | 0 | 0 |
+| Invalid dataset rows with errors | 100 | 100 |
+| Duplicate ID occurrences detected | 10 | 10 |
+
+**Invalid data category comparison:**
+
+| Invalid category | Expected records | Detected records |
+|---|---:|---:|
+| Missing request ID | 10 | 10 |
+| Duplicate request ID | 10 | 10 |
+| Negative tokens | 10 | 10 |
+| Incorrect total tokens | 10 | 10 |
+| Negative cost | 10 | 10 |
+| Invalid timestamp | 10 | 10 |
+| Unknown provider | 10 | 10 |
+| Unknown department | 10 | 10 |
+| Missing model name | 10 | 10 |
+| Invalid status code | 10 | 10 |
+| **Total** | **100** | **100** |
+
+Both occurrences of all five duplicate request ID pairs were detected after updating the duplicate-checking logic.
+
+**Result:** The generated JSON report matched the expected record counts and invalid record detections for this 1,000-record run.
+
+### Original Dataset Preservation Verification
+
+The original input CSV files were checked using SHA-256 checksums before and after running `validate_data.py`.
+
+Command used:
+
+```bash
+shasum -a 256 research/data_engineering/datasets/synthetic_requests.csv research/data_engineering/datasets/invalid_requests.csv
+```
+
+The checksums were identical before and after validation.
+
+| Dataset | SHA-256 checksum |
+|---|---|
+| `synthetic_requests.csv` | `6c5b28ecb7426b80f84acb6ef4072e4b34f068705b2e5a05b2934ff2004e91f7` |
+| `invalid_requests.csv` | `79fc40113bcb05ae2dc7fb2ab55a80a93ebb0423968bbb41dc4f9b2af02fc185` |
+
+The validator also completed successfully and generated the JSON quality report.
+
+**Result:** Original dataset preservation was verified. Neither input CSV file changed during this validation run.
+
 ### Testing Conclusion
 
 All 19 automated test cases passed with no failures or execution errors.
 
-Automated testing covers:
+The 1,000-record quality report matched the expected record counts and invalid record detections.
 
-- All three supported dataset sizes.
-- Reproducibility.
-- The 14-field record structure.
-- Duplicate request ID detection.
-- Malformed CSV rows.
-- Empty datasets.
-- Incorrect token totals.
-- Negative token counts.
-- Unknown and zero costs.
-- Report inclusion of both datasets.
+Original dataset preservation was also verified using SHA-256 checksums before and after validation.
 
-Passing these tests does not mean every data contract rule or every report detail has been fully verified. Additional manual verification and independent review are still required.
+Further checks, including cross-file duplicate detection and failed-request/status combinations, remain separate verification and improvement activities.
 
 ## 13. Known Limitations
 
@@ -606,13 +652,10 @@ These are review findings. They have not yet been implemented or retested.
 
 ### Remaining Verification Areas
 
-1. JSON report summary counts and individual error details still need comparison with the actual CSV records.
-2. Original dataset preservation needs manual verification.
-3. Failed requests and incorrect status combinations need additional tests.
-4. Duplicate detection should be reviewed to confirm how repeated IDs are reported.
-5. The validator currently checks duplicate request IDs separately within each CSV file rather than across both datasets.
-6. The small dataset modes do not include every invalid-data category. The 1,000-record mode includes all ten planned invalid categories.
-7. The invalid dataset validation status confirms that at least one error was detected. It does not by itself confirm that every deliberately invalid record was detected.
+1. Failed requests and incorrect status combinations need additional tests.
+2. The validator currently checks duplicate request IDs separately within each CSV file rather than across both datasets.
+3. The small dataset modes do not include every invalid-data category. The 1,000-record mode includes all ten planned invalid categories.
+4. The invalid dataset validation status confirms that at least one error was detected. It does not by itself confirm that every deliberately invalid record was detected. The actual 1,000-record comparison is documented in Section 12.
 
 These limitations should be considered during testing and independent review.
 
@@ -623,10 +666,9 @@ Possible improvements for a later development phase include:
 - Restrict output-writing functions to approved project paths.
 - Add a reproducible partial-unknown-token scenario.
 - Improve duplicate ID handling and reporting across both datasets.
-- Verify JSON report counts against actual CSV contents.
+- Add a test for duplicate request IDs across both CSV files.
+- Add more tests for failed requests and inconsistent status combinations.
 - Add automated checks to compare expected and detected invalid record categories.
-- Add tests for missing required values.
-- Expand test coverage for failed requests and inconsistent status combinations.
 - Improve documentation based on independent reviewer feedback.
 
 These are future improvements and are not claimed as completed features.
