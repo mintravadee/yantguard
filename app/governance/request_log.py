@@ -22,7 +22,7 @@ from starlette.responses import JSONResponse
 
 from app.governance.budgets import budget_status, has_budget
 from app.governance.db import init_db, log_request
-from app.governance.pricing import quote_cost
+from app.governance.pricing import has_price, quote_cost
 from app.governance.security import filter_enabled, scan_prompt, write_audit
 from app.governance.users import authenticate, is_provider_allowed, known_providers
 
@@ -33,6 +33,16 @@ GATEWAY_PATH = "/api/gateway/request"
 
 def key_required() -> bool:
     return os.getenv("YANTGUARD_REQUIRE_KEY", "true").strip().lower() not in ("0", "false", "no")
+
+
+def _configured_model(provider):
+    """The model this provider will use, or None if it is not set up (the route then answers 503)."""
+    from app.governance import providers  # imported here, like users.known_providers()
+
+    for entry in providers.list_providers():
+        if entry["name"] == provider:
+            return (entry["model"] or "") if entry["configured"] else None
+    return None
 
 
 class RequestLogMiddleware(BaseHTTPMiddleware):
@@ -109,6 +119,25 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
                 )
             if budget and budget["state"] == "warning":
                 warning = f"{budget['percent']}% of the monthly budget is used"
+
+        # Step 5: deny by default. A model with no price is never sent (SPEC PR-14, decision 4.1 #8),
+        # with or without API keys. A provider that is not set up is left to the route (503).
+        if isinstance(provider, str) and provider.lower() in known_providers():
+            try:
+                model = _configured_model(provider.lower())
+                priced = model is None or has_price(provider.lower(), model)
+            except Exception as exc:  # fail closed: never send a request whose price cannot be checked
+                logger.warning("Price check failed (%s)", type(exc).__name__)
+                self._safe_log(provider, user_name, 503, b"", started, "Price check error")
+                return JSONResponse(status_code=503, content={"detail": "The price could not be checked. Request not sent. Try again."})
+            if not priced:
+                self._safe_log(provider, user_name, 403, b"", started,
+                               f"No price set for '{provider.lower()}' model '{model}'")
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": f"No price is set for model '{model}' of '{provider.lower()}'. "
+                                       "Ask an admin to set its price (0 for a free local model)."},
+                )
 
         # Step 7: security filter (runs even when API keys are switched off).
         prompt = payload.get("prompt") if isinstance(payload, dict) else None

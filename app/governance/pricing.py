@@ -52,6 +52,21 @@ def _resolve_price(provider, model, at):
         return get_price(provider, max(matches, key=len), at=at)
 
 
+def has_price(provider, model) -> bool:
+    """True when a price is in effect now for this provider's model.
+
+    SPEC PR-14 (decision 4.1 #8): a model with no price is blocked, never treated as free.
+    A free local model needs an explicit price of 0 set by an admin.
+    """
+    if not model:
+        return False
+    try:
+        _resolve_price(provider, str(model).lower(), None)
+    except PriceNotFound:
+        return False
+    return True
+
+
 def calculate_cost(model, prompt_tokens, completion_tokens, *, provider=None):
     """Return cost in USD (float, 8 decimals) or None if it cannot be known."""
     return quote_cost(model, prompt_tokens, completion_tokens, provider=provider)[0]

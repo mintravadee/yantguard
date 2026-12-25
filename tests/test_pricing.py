@@ -112,3 +112,50 @@ def test_price_change_keeps_old_request_cost_and_version(monkeypatch):
 def test_unknown_price_records_no_version():
     assert pricing.quote_cost("mystery-model", 10, 10, provider="groq") == (None, None)
     assert pricing.quote_cost("openai/gpt-oss-20b", None, 10, provider="groq") == (None, None)
+
+
+def _local_provider_without_price(monkeypatch, tmp_path):
+    monkeypatch.setattr(pricing, "OVERRIDE_FILE", tmp_path / "prices.json")
+    calls = []
+
+    async def fake_generate(config, prompt):
+        calls.append(config["name"])
+        return {"provider": config["name"], "model": config["model"], "answer": "OK",
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}
+
+    monkeypatch.setattr(openai_compat, "generate", fake_generate)
+    providers.save_provider("ollama", base_url="http://localhost:11434/v1", model="llama3")
+    return calls
+
+
+def test_model_without_price_is_blocked_before_the_provider_is_called(monkeypatch, tmp_path):
+    calls = _local_provider_without_price(monkeypatch, tmp_path)
+    r = client.post("/api/gateway/request", json={"provider": "ollama", "prompt": "hi"})
+    assert r.status_code == 403 and "price" in r.json()["detail"]
+    assert calls == []
+    with closing(sqlite3.connect(db_path())) as conn:
+        (row,) = conn.execute("SELECT status_code, cost_usd, price_version_id, error FROM requests").fetchall()
+    assert row[:3] == (403, None, None) and "No price" in row[3]   # never logged as $0
+
+
+def test_model_without_price_is_blocked_with_api_keys_on(monkeypatch, tmp_path):
+    from app.governance import users
+
+    calls = _local_provider_without_price(monkeypatch, tmp_path)
+    monkeypatch.setenv("YANTGUARD_REQUIRE_KEY", "true")
+    users.create_department("Engineering")
+    users.create_user("alice", "Engineering")
+    users.grant_provider("Engineering", "ollama")
+    r = client.post("/api/gateway/request", json={"provider": "ollama", "prompt": "hi"},
+                    headers={"X-API-Key": users.create_api_key("alice")})
+    assert r.status_code == 403 and calls == []
+
+
+def test_admin_price_of_zero_allows_a_free_local_model(monkeypatch, tmp_path):
+    calls = _local_provider_without_price(monkeypatch, tmp_path)
+    providers.save_provider("ollama", base_url="http://localhost:11434/v1", model="llama3",
+                            price_in=0, price_out=0)
+    assert client.post("/api/gateway/request", json={"provider": "ollama", "prompt": "hi"}).status_code == 200
+    assert calls == ["ollama"]
+    used = pricing_versions.get_price("ollama", "llama3")
+    assert _logged() == [(0.0, used["id"])]
