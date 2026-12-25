@@ -4,7 +4,7 @@ from contextlib import closing
 from fastapi.testclient import TestClient
 
 from app.gateway import groq_client, openai_compat
-from app.governance import pricing, providers
+from app.governance import pricing, pricing_versions, providers
 from app.governance.db import db_path, init_db
 from app.main import app
 
@@ -75,3 +75,40 @@ def test_gateway_logs_provider_specific_costs_for_shared_model(monkeypatch, tmp_
     with closing(sqlite3.connect(db_path())) as conn:
         rows = conn.execute("SELECT provider, model, cost_usd FROM requests ORDER BY provider").fetchall()
     assert rows == [("provider-a", "shared", 1.00), ("provider-b", "shared", 2.50)]
+
+
+def _gpt_oss_request(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "k")
+
+    async def fake(prompt):
+        return {"provider": "groq", "model": "openai/gpt-oss-20b", "answer": "x",
+                "usage": {"prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 1500}}
+
+    monkeypatch.setattr(groq_client, "generate", fake)
+    assert client.post("/api/gateway/request", json={"provider": "groq", "prompt": "hi"}).status_code == 200
+
+
+def _logged():
+    with closing(sqlite3.connect(db_path())) as conn:
+        return conn.execute("SELECT cost_usd, price_version_id FROM requests ORDER BY id").fetchall()
+
+
+def test_request_records_the_price_version_used(monkeypatch):
+    _gpt_oss_request(monkeypatch)
+    used = pricing_versions.get_price("groq", "openai/gpt-oss-20b")
+    assert _logged() == [(0.000225, used["id"])]
+
+
+def test_price_change_keeps_old_request_cost_and_version(monkeypatch):
+    _gpt_oss_request(monkeypatch)
+    old = pricing_versions.get_price("groq", "openai/gpt-oss-20b")
+    new = pricing_versions.create_version("groq", "openai/gpt-oss-20b", "1", "2",
+                                          effective_from=pricing_versions.now())
+    _gpt_oss_request(monkeypatch)
+    # 1000 * $1/1M + 500 * $2/1M = $0.002; the first row keeps its cost and version
+    assert _logged() == [(0.000225, old["id"]), (0.002, new["id"])]
+
+
+def test_unknown_price_records_no_version():
+    assert pricing.quote_cost("mystery-model", 10, 10, provider="groq") == (None, None)
+    assert pricing.quote_cost("openai/gpt-oss-20b", None, 10, provider="groq") == (None, None)

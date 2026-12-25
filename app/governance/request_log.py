@@ -22,7 +22,7 @@ from starlette.responses import JSONResponse
 
 from app.governance.budgets import budget_status
 from app.governance.db import init_db, log_request
-from app.governance.pricing import calculate_cost
+from app.governance.pricing import quote_cost
 from app.governance.security import filter_enabled, scan_prompt, write_audit
 from app.governance.users import authenticate, is_provider_allowed, known_providers
 
@@ -176,7 +176,7 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
             error = detail if isinstance(detail, str) else "request failed"
 
         model = data.get("model") if ok else None
-        cost = calculate_cost(model, usage.get("prompt_tokens"), usage.get("completion_tokens"),
+        cost, price_version_id = quote_cost(model, usage.get("prompt_tokens"), usage.get("completion_tokens"),
                               provider=data.get("provider", provider))
 
         init_db()
@@ -188,6 +188,7 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
             completion_tokens=usage.get("completion_tokens"),
             total_tokens=usage.get("total_tokens"),
             cost_usd=cost,
+            price_version_id=price_version_id,
             status_code=status_code,
             success=ok,
             latency_ms=latency_ms,

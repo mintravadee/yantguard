@@ -54,15 +54,20 @@ def _resolve_price(provider, model, at):
 
 def calculate_cost(model, prompt_tokens, completion_tokens, *, provider=None):
     """Return cost in USD (float, 8 decimals) or None if it cannot be known."""
+    return quote_cost(model, prompt_tokens, completion_tokens, provider=provider)[0]
+
+
+def quote_cost(model, prompt_tokens, completion_tokens, *, provider=None):
+    """Return (cost, price_version_id). Both are None when the cost cannot be known."""
     if not model or prompt_tokens is None or completion_tokens is None:
-        return None
+        return None, None
     name = str(model).lower()
     # Imported rates become effective before capturing the request pricing time.
     try:
         price = _resolve_price(provider, name, None)
     except PriceNotFound:
-        return None
+        return None, None
     price_in, price_out = price["input_price"], price["output_price"]
     cost = (Decimal(prompt_tokens) * Decimal(str(price_in))
             + Decimal(completion_tokens) * Decimal(str(price_out))) / Decimal(1_000_000)
-    return float(round(cost, 8))
+    return float(round(cost, 8)), price["id"]
