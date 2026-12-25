@@ -31,6 +31,18 @@ def clear_budget(department: str) -> int:
         return conn.execute("DELETE FROM department_budgets WHERE department_id = ?", (dept_id,)).rowcount
 
 
+def has_budget(department: str) -> bool:
+    """True when the department has a monthly limit. Used when the full budget check fails."""
+    init_db()
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT 1 FROM department_budgets b JOIN departments d ON d.id = b.department_id
+               WHERE d.name = ?""",
+            (department,),
+        ).fetchone()
+    return row is not None
+
+
 def _status_from(department, limit, spent) -> dict:
     if limit is None:
         return {"department": department, "limit": None, "spent": spent,

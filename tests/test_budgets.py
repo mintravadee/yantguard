@@ -1,8 +1,10 @@
+import sqlite3
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app.gateway import groq_client
-from app.governance import budgets, users
+from app.governance import budgets, request_log, users
 from app.governance.db import get_conn, init_db
 from app.governance.users import GovernanceError
 from app.main import app
@@ -101,3 +103,38 @@ def test_bad_input():
         budgets.set_budget("Engineering", 0)
     with pytest.raises(GovernanceError):
         budgets.set_budget("Nope", 5)
+
+
+def _budget_check_fails(monkeypatch):
+    def broken(department):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(request_log, "budget_status", broken)
+
+
+def test_budget_check_error_blocks_department_with_budget_with_503(monkeypatch):
+    key = users.create_api_key("alice")
+    budgets.set_budget("Engineering", 10)
+    _budget_check_fails(monkeypatch)
+    r = post(key)
+    assert r.status_code == 503 and "budget" in r.json()["detail"]
+    with get_conn() as conn:
+        (row,) = conn.execute("SELECT * FROM requests").fetchall()
+    assert row["status_code"] == 503 and row["cost_usd"] is None and "Budget check error" in row["error"]
+
+
+def test_budget_check_error_does_not_affect_department_without_budget(monkeypatch):
+    key = users.create_api_key("alice")
+    _budget_check_fails(monkeypatch)
+    assert post(key).status_code == 200
+
+
+def test_budget_check_error_fails_closed_when_budget_lookup_also_fails(monkeypatch):
+    key = users.create_api_key("alice")
+    _budget_check_fails(monkeypatch)
+
+    def broken(department):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(request_log, "has_budget", broken)
+    assert post(key).status_code == 503

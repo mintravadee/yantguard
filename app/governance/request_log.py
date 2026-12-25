@@ -20,7 +20,7 @@ from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
-from app.governance.budgets import budget_status
+from app.governance.budgets import budget_status, has_budget
 from app.governance.db import init_db, log_request
 from app.governance.pricing import quote_cost
 from app.governance.security import filter_enabled, scan_prompt, write_audit
@@ -80,11 +80,24 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
                     )
 
             # Step 6: monthly budget. A budget problem must never crash the gateway.
+            # If the check fails, a department with a budget is refused (fail closed, SPEC PR-14);
+            # a department without a budget is unaffected. If even that is unknown, refuse.
             try:
                 budget = budget_status(who["department"])
             except Exception as exc:
                 logger.warning("Budget check failed (%s)", type(exc).__name__)
                 budget = None
+                try:
+                    limited = has_budget(who["department"])
+                except Exception as exc2:
+                    logger.warning("Budget lookup failed (%s)", type(exc2).__name__)
+                    limited = True
+                if limited:
+                    self._safe_log(provider, user_name, 503, b"", started, "Budget check error")
+                    return JSONResponse(
+                        status_code=503,
+                        content={"detail": "The monthly budget could not be checked. Request not sent. Try again."},
+                    )
             if budget and budget["state"] == "exceeded":
                 self._safe_log(
                     provider, user_name, 429, b"", started,
