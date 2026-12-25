@@ -1,4 +1,4 @@
-# AI Usage Data Contract
+# Data Contract
 
 ## 1. Purpose
 
@@ -301,7 +301,7 @@ These choices should be reviewed with the project team. The data contract requir
 
 | Reviewer | Status | Date / comments |
 |---|---|---|
-| j | Pending review | |
+| jin | Pending review | |
 
 Do not mark this contract as approved until the reviewer has explicitly approved it.
 
