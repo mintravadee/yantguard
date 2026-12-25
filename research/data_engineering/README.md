@@ -2,7 +2,9 @@
 
 ## 1. Project Overview
 
-This project provides an independent toolkit for generating and validating synthetic AI usage data for YantGuard Phase 1.
+This project provides an independent Data Engineering toolkit for YantGuard Phase 1.
+
+It generates and validates synthetic AI usage data to support data quality research and testing.
 
 The toolkit contains two main Python programs:
 
@@ -11,11 +13,11 @@ The toolkit contains two main Python programs:
 
 The generator supports three dataset sizes: 10, 100, and 1,000 total records.
 
-The project is designed for independent research and testing. It does not connect to real AI providers or the production database.
+This project is designed for independent research and testing. It does not connect to real AI providers or the production database.
 
 ## 2. Objectives
 
-The main objectives of this project are:
+The main objectives are:
 
 1. Define a synthetic data contract for AI usage records.
 2. Generate realistic but fictional AI usage datasets.
@@ -41,7 +43,7 @@ This project includes:
 - A deliberately invalid CSV test dataset.
 - A JSON data quality report.
 - Automated generator and validation tests.
-- Manual testing documentation.
+- Testing instructions and results documented in this README.
 
 ### Limitations and Restrictions
 
@@ -60,11 +62,11 @@ The synthetic data is intended for testing only. It must not be treated as actua
 
 ## 4. Folder Structure
 
-The project files are located inside:
+All project files are located inside:
 
 `research/data_engineering/`
 
-Current folder structure:
+Project structure:
 
 ```text
 research/
@@ -80,8 +82,7 @@ research/
     ├── DATA_CONTRACT.md
     ├── generate_data.py
     ├── validate_data.py
-    ├── README.md
-    └── TEST.md
+    └── README.md
 ```
 
 ### Main Files
@@ -91,8 +92,7 @@ research/
 | `DATA_CONTRACT.md` | Defines the synthetic data fields and validation rules. |
 | `generate_data.py` | Generates valid and invalid synthetic records. |
 | `validate_data.py` | Checks the CSV datasets and generates the quality report. |
-| `README.md` | Explains installation, execution, and usage. |
-| `TEST.md` | Documents manual testing cases and results. |
+| `README.md` | Explains project setup, execution, testing, and results. |
 | `test_generator.py` | Contains automated generator tests. |
 | `test_validation.py` | Contains automated validator tests. |
 
@@ -108,11 +108,11 @@ research/
 
 The project requires:
 
-- Python 3.9 or newer.
+- Python 3.
 - Visual Studio Code or another code editor.
 - Terminal access.
 
-The toolkit uses Python's standard library, including:
+The toolkit uses Python standard libraries, including:
 
 - `csv`
 - `json`
@@ -127,7 +127,7 @@ No third-party Python packages are required.
 
 ### Check Python Installation
 
-Run this command:
+Run:
 
 ```bash
 python3 --version
@@ -180,7 +180,7 @@ Example:
 python3 research/data_engineering/generate_data.py --size 1000 --seed 42
 ```
 
-Using the same dataset size and seed should produce identical records in the same order.
+Using the same dataset size and seed with the same generator code produces reproducible records.
 
 ### Expected Dataset Counts
 
@@ -192,7 +192,7 @@ The `--size` argument represents the combined number of data rows in both CSV fi
 | 100 | 90 | 10 |
 | 1,000 | 900 | 100 |
 
-The generator writes the following files:
+The generator writes:
 
 **`datasets/synthetic_requests.csv`**
 
@@ -259,7 +259,7 @@ python3 research/data_engineering/validate_data.py \
   --report research/data_engineering/reports/quality_report.json
 ```
 
-This allows the input files and output report location to be specified explicitly.
+This allows the input files and report output location to be specified explicitly.
 
 ### Understanding the Terminal Output
 
@@ -274,8 +274,8 @@ Report saved to: research/data_engineering/reports/quality_report.json
 
 The meanings are different:
 
-- **Valid dataset status: passed** means that no validation errors were found in the valid dataset.
-- **Invalid test dataset status: passed** means that the validator detected at least one validation error in the deliberately invalid dataset.
+- **Valid dataset status: passed** means no validation errors were found in the valid dataset.
+- **Invalid test dataset status: passed** means the validator detected validation errors in the deliberately invalid dataset.
 
 It does not mean that the deliberately invalid records themselves are valid.
 
@@ -287,19 +287,17 @@ The quality report is stored in:
 
 Open the file in Visual Studio Code.
 
-The report contains two main sections:
+The report contains two main sections.
 
 ### Summary
 
-The summary includes:
+The summary provides an overview of both datasets, including:
 
 - `total_records_across_files`
 - `valid_records`
 - `invalid_records`
 - `valid_file_status`
 - `invalid_file_status`
-
-These fields provide an overview of the validation results.
 
 ### Files
 
@@ -308,7 +306,7 @@ The `files` section contains separate information about:
 - `valid_dataset`
 - `invalid_test_dataset`
 
-Each file result contains:
+Each file result contains information such as:
 
 - Source file path.
 - Expected content type.
@@ -328,7 +326,7 @@ Each error entry includes:
 - `request_id`: The synthetic request identifier, when available.
 - `errors`: A list of validation messages.
 
-For example, an error message may identify a negative token count or an unknown provider.
+For example, an error may identify a negative token count or an unknown provider.
 
 ### Important Report Interpretation
 
@@ -338,13 +336,15 @@ They do not automatically guarantee that every error category or every deliberat
 
 The summary counts and individual error details should be compared with the actual CSV files before the report is treated as fully accurate.
 
+JSON report accuracy is still subject to further verification.
+
 ## 9. Data Validation Rules
 
-The validator checks the synthetic data according to the following rules.
+The approved synthetic data contract defines the following rules:
 
-| Field | Validation rule |
+| Field | Data validation rule |
 |---|---|
-| `request_id` | Required and must be unique within its dataset. |
+| `request_id` | Required and unique across the complete dataset. |
 | `timestamp` | Required ISO 8601 datetime with timezone information. |
 | `user_name` | Optional; when present, must match a fictional user. |
 | `department_id` | Required and must match a known synthetic department. |
@@ -354,14 +354,14 @@ The validator checks the synthetic data according to the following rules.
 | `output_tokens` | Optional when unknown; must be a non-negative integer when present. |
 | `total_tokens` | Must equal input plus output tokens when both components are known. |
 | `cost_usd` | Optional when unknown; must be a valid non-negative decimal when present. |
-| `status_code` | Must be a documented synthetic status code: 200 or 500. |
+| `status_code` | Required; must be a documented synthetic status code. |
 | `success` | Required; must be 0 or 1 and consistent with the status code. |
 | `latency_ms` | Optional; must be a non-negative integer when present. |
 | `error` | Optional synthetic error description. |
 
 ### Status Code Mapping
 
-The synthetic dataset uses the following status mapping:
+The synthetic dataset uses the following mapping:
 
 | Status code | Meaning | Success |
 |---:|---|---:|
@@ -384,6 +384,8 @@ For example:
 - A negative token count is invalid.
 
 Null values must not automatically be converted to zero.
+
+**Implementation note:** The data contract requires request ID uniqueness across the complete dataset. The current review notes that the validator checks duplicates separately within each CSV file. This remains an area for improvement.
 
 ## 10. Example Valid and Invalid Records
 
@@ -419,13 +421,13 @@ Why this example is invalid:
 - `input_tokens` is negative.
 - Token counts cannot be negative under the synthetic data contract.
 
-The total token count is arithmetically consistent with the two components, so the negative token value is the intended validation error in this example.
+The total token count is arithmetically consistent with the two components, so the negative token value is the intended validation error.
 
 ## 11. Testing Instructions
 
 Automated testing uses Python's built-in `unittest` framework.
 
-Run the tests from the YantGuard repository root.
+Run all tests from the YantGuard repository root.
 
 ### Run All Automated Tests
 
@@ -437,35 +439,45 @@ python3 -m unittest discover -s research/data_engineering/tests -v
 
 The file `tests/test_generator.py` contains seven automated tests:
 
-1. Generate 10 records.
-2. Generate 100 records.
-3. Generate 1,000 records.
-4. Check reproducibility using the same seed.
-5. Check that generated records have 14 fields.
-6. Check uniqueness of valid request IDs.
-7. Check that unsupported dataset sizes are rejected.
+1. `test_all_records_have_14_fields` — Checks that generated records follow the 14-field data contract.
+2. `test_generate_1000_records` — Checks generation of a 1,000-row dataset.
+3. `test_generate_100_records` — Checks generation of a 100-row dataset.
+4. `test_generate_10_records` — Checks generation of a 10-row dataset.
+5. `test_invalid_size_is_rejected` — Checks that unsupported dataset sizes raise an error.
+6. `test_reproducibility_with_same_seed` — Checks that the same seed produces identical records.
+7. `test_valid_request_ids_are_unique` — Checks that valid records have unique request IDs.
 
 ### Validation Tests
 
-The file `tests/test_validation.py` contains seven automated tests:
+The file `tests/test_validation.py` contains twelve automated tests:
 
-1. Confirm that valid generated records pass.
-2. Confirm that deliberately invalid records are detected.
-3. Detect duplicate request IDs.
-4. Reject negative token counts.
-5. Accept zero costs.
-6. Detect multiple errors in one record.
-7. Confirm that the quality report includes both datasets.
+1. `test_duplicate_request_id_is_detected` — Checks duplicate request ID detection.
+2. `test_empty_dataset_is_rejected` — Checks that an empty CSV dataset does not pass validation.
+3. `test_extra_csv_value_is_rejected` — Checks that extra values in a CSV row are rejected.
+4. `test_incorrect_total_tokens_are_rejected` — Checks incorrect total token calculations.
+5. `test_invalid_dataset_is_detected` — Checks detection of deliberately invalid records.
+6. `test_missing_csv_value_is_rejected` — Checks that rows with missing CSV values are rejected.
+7. `test_multiple_errors_in_one_record` — Checks whether multiple errors in one record are detected.
+8. `test_negative_tokens_are_rejected` — Checks that negative token counts are rejected.
+9. `test_report_contains_both_datasets` — Checks that the quality report contains results for both datasets.
+10. `test_unknown_cost_is_accepted` — Checks that an empty cost is treated as unknown.
+11. `test_valid_dataset_passes` — Checks that valid records pass validation.
+12. `test_zero_cost_is_accepted` — Checks that a confirmed zero cost is accepted.
 
-### Manual Testing
+### Manual Verification Checklist
 
-Additional manual tests are documented in:
+The following areas require additional verification. Record results here after performing each check.
 
-`TEST.md`
+| Test area | What to verify | Current status |
+|---|---|---|
+| JSON report accuracy | Compare summary counts and error details with actual CSV records. | Pending |
+| Original dataset preservation | Confirm validation does not modify either input CSV file. | Pending |
+| Failed requests | Confirm a failed request with otherwise valid fields is accepted. | Needs additional testing |
+| Incorrect status combinations | Confirm inconsistent `status_code` and `success` values are rejected. | Needs additional testing |
+| Output path safety | Confirm generated files cannot be written outside the permitted project directory. | Code review finding |
+| Partial unknown token usage | Check a record where only one token count is unknown. | Code review finding |
 
-The manual test plan covers missing values, incorrect totals, unknown costs, malformed CSV records, empty datasets, report accuracy, original dataset preservation, and incorrectly accepted or rejected records.
-
-Manual tests must be executed separately. Their actual results should be recorded only after execution.
+These checks must only be marked complete after they have actually been performed.
 
 ## 12. Actual Testing Results
 
@@ -487,6 +499,8 @@ Total rows: 1000; seed: 42
 ```
 
 **Result:** Generation completed successfully.
+
+Automated generator tests also confirmed that sizes 10, 100, and 1,000 are supported.
 
 ### Dataset Validation
 
@@ -518,7 +532,7 @@ python3 -m unittest discover -s research/data_engineering/tests -v
 The actual Terminal output confirmed:
 
 ```text
-Ran 14 tests in 0.015s
+Ran 19 tests in 0.018s
 
 OK
 ```
@@ -527,12 +541,12 @@ OK
 
 | Result | Count |
 |---|---:|
-| Total automated tests | 14 |
-| Passed | 14 |
+| Total automated tests | 19 |
+| Passed | 19 |
 | Failed | 0 |
 | Errors | 0 |
 
-The seven generator tests passed:
+All seven generator tests passed:
 
 - `test_all_records_have_14_fields`
 - `test_generate_1000_records`
@@ -542,36 +556,63 @@ The seven generator tests passed:
 - `test_reproducibility_with_same_seed`
 - `test_valid_request_ids_are_unique`
 
-The seven validation tests passed:
+All twelve validation tests passed:
 
 - `test_duplicate_request_id_is_detected`
+- `test_empty_dataset_is_rejected`
+- `test_extra_csv_value_is_rejected`
+- `test_incorrect_total_tokens_are_rejected`
 - `test_invalid_dataset_is_detected`
+- `test_missing_csv_value_is_rejected`
 - `test_multiple_errors_in_one_record`
 - `test_negative_tokens_are_rejected`
 - `test_report_contains_both_datasets`
+- `test_unknown_cost_is_accepted`
 - `test_valid_dataset_passes`
 - `test_zero_cost_is_accepted`
 
 ### Testing Conclusion
 
-The normal generation and validation workflow completed successfully.
+All 19 automated test cases passed with no failures or execution errors.
 
-All 14 automated test cases passed with no failures or execution errors.
+Automated testing covers:
 
-However, additional manual testing is still required to verify the remaining edge cases and the full accuracy of the JSON report.
+- All three supported dataset sizes.
+- Reproducibility.
+- The 14-field record structure.
+- Duplicate request ID detection.
+- Malformed CSV rows.
+- Empty datasets.
+- Incorrect token totals.
+- Negative token counts.
+- Unknown and zero costs.
+- Report inclusion of both datasets.
+
+Passing these tests does not mean every data contract rule or every report detail has been fully verified. Additional manual verification and independent review are still required.
 
 ## 13. Known Limitations
 
 The current toolkit has some limitations that require further testing or improvement.
 
-1. Automated tests do not yet cover every rule in the data contract.
-2. Empty datasets are not explicitly rejected by the current validator.
-3. Malformed CSV rows with extra or missing values are not fully handled.
-4. Duplicate detection reports later repeated occurrences, but does not necessarily mark the first record in a duplicate pair as invalid.
-5. The JSON summary counts should be checked against the actual CSV rows, particularly when duplicate identifiers are present.
-6. The invalid dataset validation status currently confirms that at least one error was detected. It does not confirm that every deliberately invalid record was detected.
-7. The validator checks duplicate request IDs separately within each CSV file rather than across both datasets.
-8. The small dataset modes do not include every invalid-data category. The 1,000-record mode includes all ten planned invalid categories.
+### Generator Code Review Findings
+
+The review of `generate_data.py` identified:
+
+1. **Output path safety:** The `write_csv(rows, path)` function accepts an arbitrary path. Although the normal command uses the intended dataset paths, the function does not independently prevent writing outside the permitted project directory.
+2. **Partial unknown token usage:** The generator creates records where all token usage fields are unknown, but it does not deliberately generate a case where only one of `input_tokens` or `output_tokens` is unknown.
+3. **Documentation:** Short docstrings and type hints could improve maintainability.
+
+These are review findings. They have not yet been implemented or retested.
+
+### Remaining Verification Areas
+
+1. JSON report summary counts and individual error details still need comparison with the actual CSV records.
+2. Original dataset preservation needs manual verification.
+3. Failed requests and incorrect status combinations need additional tests.
+4. Duplicate detection should be reviewed to confirm how repeated IDs are reported.
+5. The validator currently checks duplicate request IDs separately within each CSV file rather than across both datasets.
+6. The small dataset modes do not include every invalid-data category. The 1,000-record mode includes all ten planned invalid categories.
+7. The invalid dataset validation status confirms that at least one error was detected. It does not by itself confirm that every deliberately invalid record was detected.
 
 These limitations should be considered during testing and independent review.
 
@@ -579,43 +620,13 @@ These limitations should be considered during testing and independent review.
 
 Possible improvements for a later development phase include:
 
-- Add more automated tests for missing values and incorrect total tokens.
-- Improve malformed CSV detection.
-- Reject empty datasets when records are expected.
-- Improve duplicate ID handling and reporting.
-- Improve JSON report accuracy.
+- Restrict output-writing functions to approved project paths.
+- Add a reproducible partial-unknown-token scenario.
+- Improve duplicate ID handling and reporting across both datasets.
+- Verify JSON report counts against actual CSV contents.
 - Add automated checks to compare expected and detected invalid record categories.
-- Expand test coverage for unknown costs and failed requests.
-- Add a clearer validation summary for team members.
+- Add tests for missing required values.
+- Expand test coverage for failed requests and inconsistent status combinations.
 - Improve documentation based on independent reviewer feedback.
 
 These are future improvements and are not claimed as completed features.
-
-## 15. Project Restrictions
-
-The following restrictions apply to this Phase 1 project:
-
-- Work only on branch `nior`.
-- Create and modify files only inside `research/data_engineering/`.
-- Do not modify the main YantGuard application.
-- Do not modify production database code or schema.
-- Do not modify existing YantGuard tests.
-- Do not use real AI provider credentials.
-- Do not use production records.
-- Do not connect to operational databases.
-- Submit work for independent review before merging.
-
-## 16. Independent Review and Handover
-
-Before submission, confirm:
-
-- [ ] Data contract has been approved.
-- [ ] Generator works with all supported dataset sizes.
-- [ ] Reproducibility has been verified.
-- [ ] Validator detects deliberately invalid records.
-- [ ] JSON report has been reviewed.
-- [ ] Automated tests have been executed.
-- [ ] Manual test results have been documented.
-- [ ] Another team member can follow the README and run the toolkit.
-- [ ] The assignee can explain how the generator and validator work.
-- [ ] Independent review has been requested.
