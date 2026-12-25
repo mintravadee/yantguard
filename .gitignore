@@ -13,7 +13,7 @@ __pycache__/
 .env
 .env.*
 
-# Allow the shared environment configuration stemplate
+# Allow the shared environment configuration template
 !.env.example
 
 # Local database and potentially sensitive application data
@@ -36,4 +36,5 @@ build/
 
 # Development tool caches
 .ruff_cache/
-.pytest_cache/
+
+.claude/settings.local.json
