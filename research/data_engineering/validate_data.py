@@ -175,10 +175,17 @@ def validate_row(row, row_number, seen_ids):
     return errors
 
 
+
+
 def validate_file(path, expected_valid):
+    """Validate CSV structure and record contents."""
+
     headers, rows = read_rows(path)
+
+    # Check required columns.
     missing_columns = [
-        field for field in FIELDS if field not in headers
+        field for field in FIELDS
+        if field not in headers
     ]
 
     seen_ids = set()
@@ -194,22 +201,76 @@ def validate_file(path, expected_valid):
             ],
         })
 
+    # An empty CSV is invalid, even when its headers are correct.
+    if not rows:
+        record_errors.append({
+            "row_number": 0,
+            "request_id": "",
+            "errors": [
+                "CSV dataset is empty. At least one data record is required."
+            ],
+        })
+
     for index, row in enumerate(rows, start=2):
-        errors = validate_row(row, index, seen_ids)
+        structural_errors = []
+
+        # Detect extra values beyond the expected columns.
+        if row.get(None) is not None:
+            structural_errors.append(
+                "CSV row contains extra values beyond the expected columns."
+            )
+
+        # Detect missing CSV cells.
+        missing_values = [
+            field for field in FIELDS
+            if field in headers and row.get(field) is None
+        ]
+
+        if missing_values:
+            structural_errors.append(
+                "CSV row has fewer values than expected. "
+                f"Missing values for: {', '.join(missing_values)}."
+            )
+
+        # Prepare the row for normal field validation.
+        clean_row = {
+            field: (
+                row.get(field, "")
+                if row.get(field) is not None
+                else ""
+            )
+            for field in FIELDS
+        }
+
+        # Combine structure errors and field validation errors.
+        errors = structural_errors + validate_row(
+            clean_row,
+            index,
+            seen_ids,
+        )
 
         if errors:
             record_errors.append({
                 "row_number": index,
-                "request_id": row.get("request_id", ""),
+                "request_id": clean_row.get("request_id", ""),
                 "errors": errors,
             })
 
     invalid_row_count = len(record_errors)
 
-    status = "passed" if (
-        (expected_valid and invalid_row_count == 0)
-        or (not expected_valid and invalid_row_count > 0)
-    ) else "failed"
+    # Empty datasets must always fail validation.
+    if not rows:
+        status = "failed"
+
+    # Compare results with the expected dataset purpose.
+    elif expected_valid and invalid_row_count == 0:
+        status = "passed"
+
+    elif not expected_valid and invalid_row_count > 0:
+        status = "passed"
+
+    else:
+        status = "failed"
 
     if path.is_relative_to(BASE_DIR):
         display_path = str(path.relative_to(BASE_DIR))
