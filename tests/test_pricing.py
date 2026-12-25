@@ -159,3 +159,20 @@ def test_admin_price_of_zero_allows_a_free_local_model(monkeypatch, tmp_path):
     assert calls == ["ollama"]
     used = pricing_versions.get_price("ollama", "llama3")
     assert _logged() == [(0.0, used["id"])]
+
+
+def test_price_check_error_blocks_the_request_with_503(monkeypatch, tmp_path):
+    calls = _local_provider_without_price(monkeypatch, tmp_path)
+    providers.save_provider("ollama", base_url="http://localhost:11434/v1", model="llama3",
+                            price_in=0, price_out=0)   # priced, so only the failing check can stop it
+
+    def broken(provider, model, at):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(pricing, "_resolve_price", broken)
+    r = client.post("/api/gateway/request", json={"provider": "ollama", "prompt": "hi"})
+    assert r.status_code == 503 and "price could not be checked" in r.json()["detail"]
+    assert calls == []
+    with closing(sqlite3.connect(db_path())) as conn:
+        (row,) = conn.execute("SELECT status_code, cost_usd, price_version_id, error FROM requests").fetchall()
+    assert row == (503, None, None, "Price check error")
