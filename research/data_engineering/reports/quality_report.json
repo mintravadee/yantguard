@@ -21,7 +21,7 @@
       "file": "datasets/invalid_requests.csv",
       "expected_content": "deliberately_invalid",
       "total_records": 100,
-      "rows_with_errors": 95,
+      "rows_with_errors": 100,
       "status": "passed",
       "missing_columns": [],
       "record_errors": [
@@ -161,6 +161,13 @@
           ]
         },
         {
+          "row_number": 21,
+          "request_id": "duplicate_002",
+          "errors": [
+            "Duplicate request_id: duplicate_002."
+          ]
+        },
+        {
           "row_number": 22,
           "request_id": "",
           "errors": [
@@ -190,6 +197,13 @@
           ]
         },
         {
+          "row_number": 26,
+          "request_id": "duplicate_003",
+          "errors": [
+            "Duplicate request_id: duplicate_003."
+          ]
+        },
+        {
           "row_number": 27,
           "request_id": "req_100021",
           "errors": [
@@ -201,6 +215,20 @@
           "request_id": "",
           "errors": [
             "Required field 'request_id' is empty."
+          ]
+        },
+        {
+          "row_number": 29,
+          "request_id": "duplicate_004",
+          "errors": [
+            "Duplicate request_id: duplicate_004."
+          ]
+        },
+        {
+          "row_number": 30,
+          "request_id": "duplicate_005",
+          "errors": [
+            "Duplicate request_id: duplicate_005."
           ]
         },
         {
@@ -315,6 +343,13 @@
           "request_id": "req_100068",
           "errors": [
             "Unknown provider_id: provider_unknown."
+          ]
+        },
+        {
+          "row_number": 47,
+          "request_id": "duplicate_001",
+          "errors": [
+            "Duplicate request_id: duplicate_001."
           ]
         },
         {
