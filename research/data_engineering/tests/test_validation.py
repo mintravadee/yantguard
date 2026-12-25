@@ -237,6 +237,88 @@ class TestDataValidation(unittest.TestCase):
                 str(result["record_errors"]),
             )
 
+    def test_extra_csv_value_is_rejected(self):
+        """A CSV row with extra values should be rejected."""
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "extra_value.csv"
+
+            valid_rows, _ = generate_data.generate_dataset(10, seed=42)
+            record = valid_rows[0]
+
+            # Add one unexpected CSV value.
+            with path.open("w", newline="", encoding="utf-8") as file:
+                writer = csv.writer(file)
+                writer.writerow(generate_data.FIELDS)
+                writer.writerow(
+                    [record[field] for field in generate_data.FIELDS]
+                    + ["unexpected_extra_value"]
+                )
+
+            result = validate_data.validate_file(
+                path,
+                expected_valid=True,
+            )
+
+            self.assertEqual(result["status"], "failed")
+            self.assertIn(
+                "CSV row contains extra values",
+                str(result["record_errors"]),
+            )
+
+    def test_missing_csv_value_is_rejected(self):
+        """A CSV row with missing values should be rejected."""
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "missing_value.csv"
+
+            valid_rows, _ = generate_data.generate_dataset(10, seed=42)
+            record = valid_rows[0]
+
+            # Remove the final column value.
+            with path.open("w", newline="", encoding="utf-8") as file:
+                writer = csv.writer(file)
+                writer.writerow(generate_data.FIELDS)
+                writer.writerow(
+                    [record[field] for field in generate_data.FIELDS[:-1]]
+                )
+
+            result = validate_data.validate_file(
+                path,
+                expected_valid=True,
+            )
+
+            self.assertEqual(result["status"], "failed")
+            self.assertIn(
+                "CSV row has fewer values",
+                str(result["record_errors"]),
+            )
+
+    def test_empty_dataset_is_rejected(self):
+        """An empty CSV dataset should not pass validation."""
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "empty.csv"
+
+            # Create a CSV containing headers but no records.
+            self.write_test_csv(path, [])
+
+            # Check the empty file as a valid dataset.
+            valid_result = validate_data.validate_file(
+                path,
+                expected_valid=True,
+            )
+
+            # Check the same empty file as an invalid test dataset.
+            invalid_result = validate_data.validate_file(
+                path,
+                expected_valid=False,
+            )
+
+            # Neither empty dataset should be accepted.
+            self.assertEqual(valid_result["status"], "failed")
+            self.assertEqual(invalid_result["status"], "failed")
+
 
 if __name__ == "__main__":
     unittest.main()
