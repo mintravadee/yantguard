@@ -98,9 +98,43 @@ def test_raising_or_clearing_budget_unblocks():
     assert budgets.clear_budget("Engineering") == 1
 
 
+def test_spending_exactly_the_limit_blocks_the_next_request():
+    key = users.create_api_key("alice")
+    budgets.set_budget("Engineering", 0.14)
+    for usd in (0.01, 0.01, 0.12):   # adds up to 0.13999999999999999 as floats
+        spend("alice", usd)
+    s = budgets.budget_status("Engineering")
+    assert (s["state"], s["spent"], s["remaining"]) == ("exceeded", 0.14, 0)
+    assert post(key).status_code == 429
+
+
+def test_warning_starts_at_exactly_80_percent():
+    budgets.set_budget("Engineering", 1)
+    spend("alice", 0.7)
+    spend("alice", 0.1)              # adds up to 0.7999999999999999 as floats
+    assert budgets.budget_status("Engineering")["state"] == "warning"
+
+
+def test_smallest_stored_amount_below_the_limit_is_not_blocked():
+    budgets.set_budget("Engineering", 1)
+    spend("alice", 0.99999999)       # costs are stored with 8 decimals
+    assert budgets.budget_status("Engineering")["state"] == "warning"
+    spend("alice", 0.00000001)
+    assert budgets.budget_status("Engineering")["state"] == "exceeded"
+
+
+def test_limit_smaller_than_the_smallest_stored_amount_still_works():
+    budgets.set_budget("Engineering", 0.000000001)
+    assert budgets.budget_status("Engineering")["state"] == "ok"
+    spend("alice", 0.00000001)
+    assert budgets.budget_status("Engineering")["state"] == "exceeded"
+
+
 def test_bad_input():
     with pytest.raises(GovernanceError):
         budgets.set_budget("Engineering", 0)
+    with pytest.raises(GovernanceError):
+        budgets.set_budget("Engineering", float("inf"))
     with pytest.raises(GovernanceError):
         budgets.set_budget("Nope", 5)
 
