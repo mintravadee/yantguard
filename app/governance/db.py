@@ -149,7 +149,8 @@ CREATE TABLE IF NOT EXISTS providers (
     api_key_enc TEXT,
     price_in    REAL,
     price_out   REAL,
-    updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    preset      TEXT   -- dashboard preset chosen when the entry was added; NULL for older rows
 );
 
 -- Only a SHA-256 hash of each key is stored; the key itself is shown once at creation.
@@ -167,6 +168,9 @@ CREATE TABLE IF NOT EXISTS api_keys (
 def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(SCHEMA)
+        # Older databases: add the nullable preset column. Existing rows keep NULL; no data changes.
+        if "preset" not in {r["name"] for r in conn.execute("PRAGMA table_info(providers)")}:
+            conn.execute("ALTER TABLE providers ADD COLUMN preset TEXT")
         from app.governance.pricing_migration import upgrade
 
         upgrade(conn)

@@ -401,3 +401,169 @@ def test_groq_selective_retry(monkeypatch, status, expected_calls):
     monkeypatch.setattr(groq_client, "generate", generate)
     assert gateway("groq").status_code >= 400
     assert len(calls) == expected_calls
+
+
+# ------------------------------------------------------------ #19: each entry keeps the preset it was added with
+LOCAL = "Local model (Ollama, LM Studio)"
+
+
+def stored(name):
+    with db.get_conn() as conn:
+        return dict(conn.execute("SELECT * FROM providers WHERE name=?", (name,)).fetchone())
+
+
+def edit(admin, name, url, **kw):
+    body = {"name": name, "base_url": url, "model": "shared-model", **kw}   # new=False, no label: like the Edit form
+    return admin.post(f"{API}/providers", json=body)
+
+
+def test_duplicate_local_providers_keep_their_preset(admin, fake):
+    first = add(admin, "ollama", None, base_url=fake, model="shared-model", label=LOCAL).json()
+    second = add(admin, "ollama", None, base_url=fake, model="shared-model", label=LOCAL).json()
+    assert (first["name"], second["name"]) == ("ollama", "ollama-2")
+    rows = {p["name"]: p for p in providers.list_providers()}
+    assert rows["ollama"]["preset"] == rows["ollama-2"]["preset"] == "ollama"
+    assert rows["ollama-2"]["configured"] and rows["ollama-2"]["label"] == LOCAL + " (2)"
+    assert stored("ollama")["preset"] == stored("ollama-2")["preset"] == "ollama"
+
+
+def test_second_gemini_account_keeps_the_gemini_preset(admin):
+    providers.save_provider("gemini", model="gemini-3.5-flash-lite", api_key="AIza-key-one-1111")
+    add(admin, "gemini", "AIza-key-two-2222", model="gemini-3.5-flash-lite")
+    rows = {p["name"]: p for p in providers.list_providers()}
+    assert rows["gemini"]["preset"] == rows["gemini-2"]["preset"] == "gemini"
+
+
+def test_editing_a_duplicate_keeps_label_preset_and_key(admin, fake):
+    add(admin, "openai", "sk-first-key-1111", base_url=fake, model="shared-model", label="OpenAI")
+    add(admin, "openai", "sk-second-key-2222", base_url=fake, model="shared-model", label="OpenAI")
+    before = stored("openai-2")
+    r = edit(admin, "openai-2", fake, price_in=1.5, price_out=2.5)
+    assert r.status_code == 200 and r.json()["name"] == "openai-2"
+    after = stored("openai-2")
+    for col in ("name", "label", "kind", "preset", "base_url", "model", "api_key_enc"):
+        assert after[col] == before[col], col
+    assert after["label"] == "OpenAI (2)" and providers.get_custom("openai-2")["api_key"] == "sk-second-key-2222"
+
+
+def test_price_edit_on_one_entry_does_not_touch_the_other(admin, fake):
+    add(admin, "ollama", None, base_url=fake, model="shared-model", label=LOCAL, price_in=1, price_out=2)
+    add(admin, "ollama", None, base_url=fake, model="shared-model", label=LOCAL, price_in=1, price_out=2)
+    first_before = stored("ollama")
+    second_before = stored("ollama-2")
+    assert edit(admin, "ollama-2", fake, price_in=7, price_out=9).status_code == 200
+    second_after = stored("ollama-2")
+    for col in ("name", "label", "kind", "base_url", "model", "api_key_enc"):   # the edited entry keeps its settings
+        assert second_after[col] == second_before[col], col
+    assert second_after["preset"] == "ollama"
+    rows = {p["name"]: p for p in providers.list_providers()}
+    assert (rows["ollama-2"]["price_in"], rows["ollama-2"]["price_out"]) == (7, 9)
+    assert (rows["ollama"]["price_in"], rows["ollama"]["price_out"]) == (1, 2)
+    assert stored("ollama") == first_before
+
+
+def test_null_preset_is_guessed_for_display_only(admin, fake):
+    add(admin, "ollama", None, base_url=fake, model="shared-model", label=LOCAL)
+    add(admin, "ollama", None, base_url=fake, model="shared-model", label=LOCAL)
+    with db.get_conn() as conn:                       # an entry saved before the preset column existed
+        conn.execute("UPDATE providers SET preset=NULL WHERE name='ollama-2'")
+    view = [p for p in providers.list_providers() if p["name"] == "ollama-2"][0]
+    assert view["preset"] == "ollama-2"               # display fallback: the ID, as before
+    assert edit(admin, "ollama-2", fake, price_in=3, price_out=4).status_code == 200
+    after = stored("ollama-2")
+    assert after["preset"] is None and after["label"] == LOCAL + " (2)"   # nothing guessed is written back
+
+
+def test_old_database_gets_the_preset_column_without_losing_rows(tmp_path, monkeypatch):
+    path = tmp_path / "old.db"
+    monkeypatch.setenv("YANTGUARD_DB", str(path))
+    import sqlite3
+    conn = sqlite3.connect(path)
+    conn.execute("""CREATE TABLE providers (name TEXT PRIMARY KEY, label TEXT NOT NULL, kind TEXT NOT NULL,
+                    base_url TEXT, model TEXT, api_key_enc TEXT, price_in REAL, price_out REAL,
+                    updated_at TEXT NOT NULL DEFAULT 'x')""")
+    conn.execute("INSERT INTO providers (name, label, kind, base_url, model) "
+                 "VALUES ('ollama-2', 'Local (2)', 'openai', 'http://127.0.0.1:1/v1', 'shared-model')")
+    conn.commit()
+    conn.close()
+    db.init_db()
+    db.init_db()                                      # running it again is harmless
+    row = stored("ollama-2")
+    assert row["preset"] is None and (row["label"], row["model"]) == ("Local (2)", "shared-model")
+
+
+# ------------------------------------------------------------ #19: upgrading a database made before the preset column
+OLD_PROVIDERS = """CREATE TABLE providers (
+    name        TEXT PRIMARY KEY,
+    label       TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('builtin', 'openai')),
+    base_url    TEXT,
+    model       TEXT,
+    api_key_enc TEXT,
+    price_in    REAL,
+    price_out   REAL,
+    updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+)"""
+DUMMY_KEYS = {"openai": "sk-dummy-first-1111", "openai-2": "sk-dummy-second-2222"}
+
+
+def old_database(tmp_path, monkeypatch):
+    """Old schema with four dummy entries: two local without a key, two with an encrypted dummy key."""
+    import sqlite3
+    path = tmp_path / "old.db"
+    monkeypatch.setenv("YANTGUARD_DB", str(path))   # its secret.key is a temporary one next to old.db
+    rows = [("ollama", LOCAL, "http://127.0.0.1:9101/v1", None, 1.0, 2.0),
+            ("ollama-2", LOCAL + " (2)", "http://127.0.0.1:9102/v1", None, 1.0, 2.0),
+            ("openai", "OpenAI", "https://api.openai.com/v1", providers.encrypt(DUMMY_KEYS["openai"]), 3.0, 4.0),
+            ("openai-2", "OpenAI (2)", "https://api.openai.com/v1", providers.encrypt(DUMMY_KEYS["openai-2"]),
+             3.0, 4.0)]
+    conn = sqlite3.connect(path)
+    conn.execute(OLD_PROVIDERS)
+    conn.executemany("INSERT INTO providers (name, label, kind, base_url, model, api_key_enc, price_in, price_out) "
+                     "VALUES (?, ?, 'openai', ?, 'shared-model', ?, ?, ?)", rows)
+    conn.commit()
+    before = {r[0]: r for r in conn.execute("SELECT * FROM providers")}
+    conn.close()
+    return before
+
+
+def test_upgrade_keeps_every_old_value_and_the_dummy_keys_still_decrypt(tmp_path, monkeypatch):
+    before = old_database(tmp_path, monkeypatch)
+    db.init_db()
+    db.init_db()                                      # running it again is harmless
+    with db.get_conn() as conn:
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(providers)")]
+        after = {r["name"]: r for r in conn.execute("SELECT * FROM providers")}
+    assert cols.count("preset") == 1 and cols[-1] == "preset"
+    assert set(after) == set(before)
+    for name, old in before.items():
+        assert tuple(after[name])[:-1] == old, name   # every old column unchanged
+        assert after[name]["preset"] is None, name    # nothing guessed is written
+    for name, key in DUMMY_KEYS.items():
+        assert providers.get_custom(name)["api_key"] == key
+
+
+def test_running_init_db_again_keeps_a_saved_preset(tmp_path, monkeypatch):
+    old_database(tmp_path, monkeypatch)
+    db.init_db()
+    with db.get_conn() as conn:
+        conn.execute("UPDATE providers SET preset='ollama' WHERE name='ollama-2'")
+    db.init_db()
+    assert stored("ollama-2")["preset"] == "ollama" and stored("ollama")["preset"] is None
+
+
+def test_price_edit_after_upgrade_changes_only_that_entry(tmp_path, monkeypatch):
+    old_database(tmp_path, monkeypatch)
+    db.init_db()
+    untouched = {n: stored(n) for n in ("ollama", "openai")}
+    for name, url in (("ollama-2", "http://127.0.0.1:9102/v1"), ("openai-2", "https://api.openai.com/v1")):
+        before = stored(name)
+        providers.save_provider(name, base_url=url, model="shared-model", price_in=8, price_out=9)  # Edit form
+        after = stored(name)
+        for col in ("name", "label", "kind", "preset", "base_url", "model", "api_key_enc"):
+            assert after[col] == before[col], (name, col)
+    assert providers.get_custom("openai-2")["api_key"] == DUMMY_KEYS["openai-2"]
+    rows = {p["name"]: p for p in providers.list_providers()}
+    assert (rows["ollama-2"]["price_in"], rows["openai-2"]["price_in"]) == (8, 8)
+    assert (rows["ollama"]["price_in"], rows["openai"]["price_in"]) == (1, 3)
+    assert {n: stored(n) for n in ("ollama", "openai")} == untouched
