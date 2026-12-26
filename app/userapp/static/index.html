@@ -21,7 +21,8 @@
       </label>
       <p id="login-error" class="error" hidden></p>
       <button type="submit" id="login-submit" class="primary">Sign in</button>
-      <p class="muted note">New here? <a href="#" id="to-signup">Create an account</a></p>
+      <p class="muted note">New here? <a href="#" id="to-signup">Create an account</a> · <a href="#" id="forgot">Forgot password?</a></p>
+      <p id="forgot-note" class="msg" hidden>There is no automatic reset. Ask your administrator to set a new password for you (Dashboard, People, Reset password), then sign in and change it under Account.</p>
     </form>
     <form id="form-signup" autocomplete="on" hidden>
       <p class="muted">Create an account. An administrator has to approve it before you can sign in.</p>
@@ -44,41 +45,100 @@
   </main>
 </section>
 
-<div id="app" hidden>
-  <header class="top">
-    <h1>💬 YantChat</h1>
-    <div class="controls">
-      <span id="who" class="muted"></span>
-      <button type="button" id="signout">Sign out</button>
-    </div>
-  </header>
-  <main>
-    <p id="budget" class="msg" hidden></p>
-
-    <div class="chat-head">
-      <h2>Chat</h2>
-      <div class="controls">
-        <label>Provider <select id="provider"></select></label>
-        <label>Model <input id="model" type="text" readonly></label>
-        <button type="button" id="new-chat">New chat</button>
+<div id="app" class="shell" hidden>
+  <aside id="sidebar" class="sidebar">
+    <div class="brand">💬 YantChat</div>
+    <button type="button" id="new-chat" class="new-chat">＋ New chat</button>
+    <nav class="nav">
+      <button type="button" id="nav-chat" class="nav-item active">Chat</button>
+      <button type="button" id="nav-usage" class="nav-item">My usage</button>
+      <button type="button" id="nav-account" class="nav-item">Account</button>
+    </nav>
+    <input id="chat-search" class="chat-search" type="search" placeholder="Search your chats" autocomplete="off" maxlength="80">
+    <div id="chat-list" class="chat-list" aria-label="Your chats"></div>
+    <details class="side-block" open>
+      <summary>AI provider and model</summary>
+      <label for="provider">Provider</label>
+      <select id="provider"></select>
+      <label for="model">Model</label>
+      <input id="model" type="text" readonly>
+    </details>
+    <div class="side-foot">
+      <div id="who" class="muted who"></div>
+      <div class="side-buttons">
+        <button type="button" id="theme">🌙 Dark</button>
+        <button type="button" id="signout">Sign out</button>
       </div>
     </div>
-    <p class="muted note">Follow-up questions remember the earlier messages of this chat. The chat is kept only in this tab and is gone when you close it or press New chat. Passwords, card numbers and other secrets are blocked, and emails and phone numbers are hidden before anything is sent.</p>
-    <div id="messages" class="messages" aria-live="polite"></div>
-    <p id="ask-error" class="msg bad" hidden></p>
-    <form id="form-ask" class="composer">
-      <textarea id="prompt" rows="3" maxlength="4000" placeholder="Type your message. Enter sends, Shift+Enter adds a new line." required></textarea>
-      <div class="composer-row">
-        <span id="count" class="muted note">0 / 4000</span>
-        <button type="submit" id="ask" class="primary">Send</button>
-      </div>
-    </form>
+  </aside>
 
-    <h2>My usage this month</h2>
-    <div id="kpis" class="kpis"></div>
-    <h3>My latest requests</h3>
-    <div id="recent"></div>
-  </main>
+  <section class="main">
+    <header class="topbar">
+      <button type="button" id="toggle-side" class="icon-btn" aria-label="Open the menu">☰</button>
+      <span id="chat-title" class="chat-title">New chat</span>
+    </header>
+    <div id="budget" class="msg budget-note" hidden></div>
+
+    <div id="view-chat" class="view">
+      <div id="scroll" class="scroll">
+        <div id="welcome" class="welcome">
+          <h2 id="greeting">Hello</h2>
+          <p class="muted">What can I help you with today?</p>
+          <div class="examples">
+            <button type="button" class="example" data-text="Summarise this text in five short points:&#10;&#10;">Summarise a text</button>
+            <button type="button" class="example" data-text="Write a polite email to a colleague about: ">Draft an email</button>
+            <button type="button" class="example" data-text="Explain in simple words: ">Explain something simply</button>
+            <button type="button" class="example" data-text="Help me prepare a short report about: ">Outline a report</button>
+          </div>
+        </div>
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <div id="last-actions" class="last-actions" hidden>
+          <button type="button" id="regen" class="mini">↻ Regenerate</button>
+          <button type="button" id="edit-last" class="mini">✎ Edit last message</button>
+        </div>
+      </div>
+      <p id="ask-error" class="msg bad" hidden></p>
+      <form id="form-ask" class="composer">
+        <div id="edit-banner" class="edit-banner" hidden>
+          <span>Editing your last message. Sending replaces it and its answer.</span>
+          <button type="button" id="edit-cancel" class="mini">Cancel</button>
+        </div>
+        <p id="context-note" class="muted note context-note" hidden></p>
+        <div class="composer-box">
+          <textarea id="prompt" rows="1" maxlength="4000" placeholder="Message YantChat" required></textarea>
+          <button type="submit" id="ask" class="send" aria-label="Send" title="Send (Enter)">↑</button>
+        </div>
+        <div class="composer-row">
+          <span class="muted note">Enter sends, Shift+Enter adds a line. Secrets are blocked, and emails and phone numbers are hidden before anything is sent.</span>
+          <span id="count" class="muted note">0 / 4000</span>
+        </div>
+      </form>
+    </div>
+
+    <div id="view-account" class="view usage" hidden>
+      <h2>Account</h2>
+      <h3>Change password</h3>
+      <form id="form-password" class="account-form" autocomplete="off">
+        <label>Current password <input id="pw-current" type="password" autocomplete="current-password" required></label>
+        <label>New password (at least 8 characters) <input id="pw-new" type="password" autocomplete="new-password" minlength="8" required></label>
+        <label>Repeat new password <input id="pw-confirm" type="password" autocomplete="new-password" required></label>
+        <p id="pw-msg" class="msg" hidden></p>
+        <button type="submit" id="pw-submit" class="primary">Change password</button>
+        <p class="muted note">Your other sign-ins end when you change it. This window stays signed in.</p>
+      </form>
+      <h3>My chats</h3>
+      <p class="muted">Delete every chat you have saved on the company server. This cannot be undone.</p>
+      <button type="button" id="delete-all" class="danger">Delete all my chats</button>
+      <p id="delete-all-msg" class="msg" hidden></p>
+    </div>
+
+    <div id="view-usage" class="view usage" hidden>
+      <h2>My usage this month</h2>
+      <div id="kpis" class="kpis"></div>
+      <h3>My latest requests</h3>
+      <div id="recent"></div>
+    </div>
+  </section>
 </div>
 <script src="/app/static/app.js"></script>
 </body>

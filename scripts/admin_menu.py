@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.governance import budgets, security, users  # noqa: E402
+from app.governance import admins, budgets, security, users  # noqa: E402
 from app.governance.db import get_conn, init_db  # noqa: E402
 
 
@@ -225,6 +225,23 @@ def show_audit() -> None:
               f"{r['rule']} x{r['match_count']} | {r['action'].upper()} | {r['provider']}")
 
 
+def reset_admin_password() -> None:
+    """The way back in when an admin forgot the dashboard password. Works only on this computer."""
+    rows = admins.list_admins()
+    if not rows:
+        print("There is no admin yet. Open the dashboard to create the first one.")
+        return
+    print("Admins:", ", ".join(r["username"] for r in rows))
+    name = ask("Whose password? ")
+    row = next((r for r in rows if r["username"] == name), None)
+    if row is None:
+        print("Nothing changed.")
+        return
+    username, password = admins.reset_password(row["id"])
+    admins.log_action(None, "admin password reset in the admin menu", username)
+    print(f"\nNew password for '{username}':\n\n    {password}\n\nSign in to the dashboard with it, then change it.")
+
+
 MENU = [
     ("Create a user (and give them a key)", new_user),
     ("Create another key for a user", new_key),
@@ -240,6 +257,7 @@ MENU = [
     ("Show security filter rules", show_rules),
     ("Change a security rule (mask / block / off)", set_rule),
     ("Show security audit log", show_audit),
+    ("Forgot the dashboard password? Reset it", reset_admin_password),
 ]
 
 
