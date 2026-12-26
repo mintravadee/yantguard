@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+from collections import Counter
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -39,229 +40,341 @@ ALLOWED_STATUS = {200, 500}
 
 
 def read_rows(path):
-    with path.open("r", newline="", encoding="utf-8") as handle:
+    """Read CSV headers and records without modifying the source file."""
+    with Path(path).open("r", newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         headers = reader.fieldnames or []
         rows = list(reader)
     return headers, rows
 
 
-def parse_optional_integer(value, field, errors):
-    if value == "":
+def _text(value):
+    """Convert a CSV value to a trimmed string."""
+    return "" if value is None else str(value).strip()
+
+
+def parse_optional_integer(value, field, errors, warnings=None):
+    """Parse an optional non-negative integer.
+
+    Blank optional values are unknown, not zero and not errors.
+    Unknown values are recorded as warnings.
+    """
+    raw_value = _text(value)
+
+    if raw_value == "":
+        if warnings is not None:
+            warnings.append(f"{field} is unknown or unavailable.")
         return None
 
     try:
-        parsed = int(value)
+        parsed = int(raw_value)
     except (TypeError, ValueError):
         errors.append(f"{field} must be an integer when present.")
         return None
 
     if parsed < 0:
         errors.append(f"{field} cannot be negative.")
+        return None
 
     return parsed
 
 
-def validate_row(row, row_number, duplicate_ids):
+def find_duplicate_request_ids(paths):
+    """Find IDs that occur more than once across all supplied files."""
+    counts = Counter()
+
+    for path in paths:
+        _headers, rows = read_rows(path)
+
+        for row in rows:
+            request_id = _text(row.get("request_id"))
+            if request_id:
+                counts[request_id] += 1
+
+    return {
+        request_id
+        for request_id, count in counts.items()
+        if count > 1
+    }
+
+
+def validate_row(row, row_number, duplicate_ids, warnings=None):
+    """Return validation errors and collect non-fatal warnings."""
+    if warnings is None:
+        warnings = []
+
     errors = []
-    request_id = row.get("request_id", "").strip()
+    request_id = _text(row.get("request_id"))
 
     required = [
-        "request_id", "timestamp", "department_id", "provider_id",
-        "model_name", "status_code", "success",
+        "request_id",
+        "timestamp",
+        "department_id",
+        "provider_id",
+        "model_name",
+        "status_code",
+        "success",
     ]
 
     for field in required:
-        if not row.get(field, "").strip():
+        if not _text(row.get(field)):
             errors.append(f"Required field '{field}' is empty.")
 
     if request_id and request_id in duplicate_ids:
         errors.append(f"Duplicate request_id: {request_id}.")
 
-    timestamp = row.get("timestamp", "")
+    # Timestamp validation
+    timestamp = _text(row.get("timestamp"))
 
     if timestamp:
         try:
             parsed_timestamp = datetime.fromisoformat(
                 timestamp.replace("Z", "+00:00")
             )
-            if parsed_timestamp.tzinfo is None:
-                errors.append("timestamp must include timezone information.")
-        except ValueError:
-            errors.append("timestamp is not a valid ISO 8601 datetime.")
 
-    provider = row.get("provider_id", "")
-    model = row.get("model_name", "")
+            if (
+                parsed_timestamp.tzinfo is None
+                or parsed_timestamp.utcoffset() is None
+            ):
+                errors.append(
+                    "timestamp must include timezone information."
+                )
+
+        except ValueError:
+            errors.append(
+                "timestamp is not a valid ISO 8601 datetime."
+            )
+
+    # Provider and model validation
+    provider = _text(row.get("provider_id"))
+    model = _text(row.get("model_name"))
 
     if provider and provider not in PROVIDERS:
         errors.append(f"Unknown provider_id: {provider}.")
-    elif provider and model and model not in PROVIDERS[provider]:
-        errors.append(f"Model {model} is not registered for {provider}.")
 
-    department = row.get("department_id", "")
+    elif provider and model and model not in PROVIDERS[provider]:
+        errors.append(
+            f"Model {model} is not registered for {provider}."
+        )
+
+    # Department validation
+    department = _text(row.get("department_id"))
 
     if department and department not in DEPARTMENTS:
         errors.append(f"Unknown department_id: {department}.")
 
-    user = row.get("user_name", "")
+    # Fictional user-to-department mapping
+    user = _text(row.get("user_name"))
 
     if user and user not in USERS:
         errors.append(f"Unknown synthetic user_name: {user}.")
+
     elif user and department and USERS[user] != department:
-        errors.append("department_id does not match the synthetic user mapping.")
-
-    input_tokens = parse_optional_integer(
-        row.get("input_tokens", ""), "input_tokens", errors
-    )
-    output_tokens = parse_optional_integer(
-        row.get("output_tokens", ""), "output_tokens", errors
-    )
-    total_tokens = parse_optional_integer(
-        row.get("total_tokens", ""), "total_tokens", errors
-    )
-
-    if input_tokens is not None and output_tokens is not None:
-        if total_tokens is None:
-            errors.append(
-                "total_tokens is required when both token counts are known."
-            )
-        elif total_tokens != input_tokens + output_tokens:
-            errors.append(
-                "total_tokens must equal input_tokens + output_tokens."
-            )
-    elif total_tokens is not None:
         errors.append(
-            "total_tokens must be empty when either component is unknown."
+            "department_id does not match the synthetic user mapping."
         )
 
-    cost = row.get("cost_usd", "")
+    # Token validation
+    input_tokens = parse_optional_integer(
+        row.get("input_tokens"),
+        "input_tokens",
+        errors,
+        warnings,
+    )
 
-    if cost:
+    output_tokens = parse_optional_integer(
+        row.get("output_tokens"),
+        "output_tokens",
+        errors,
+        warnings,
+    )
+
+    total_tokens = parse_optional_integer(
+        row.get("total_tokens"),
+        "total_tokens",
+        errors,
+        warnings,
+    )
+
+    # A missing total is allowed because total_tokens is nullable.
+    # Compare only when all three values are available.
+    if input_tokens is not None and output_tokens is not None:
+        if total_tokens is not None:
+            if total_tokens != input_tokens + output_tokens:
+                errors.append(
+                    "total_tokens must equal input_tokens + output_tokens."
+                )
+
+    elif total_tokens is not None:
+        warnings.append(
+            "total_tokens cannot be checked because "
+            "input_tokens or output_tokens is unknown."
+        )
+
+    # Cost validation
+    cost_value = _text(row.get("cost_usd"))
+
+    if cost_value == "":
+        warnings.append("cost_usd is unknown or unavailable.")
+
+    else:
         try:
-            if Decimal(cost) < 0:
-                errors.append("cost_usd cannot be negative.")
-        except InvalidOperation:
-            errors.append("cost_usd must be a valid decimal number.")
+            cost = Decimal(cost_value)
 
+            if not cost.is_finite():
+                errors.append(
+                    "cost_usd must be a finite decimal number."
+                )
+
+            elif cost < 0:
+                errors.append("cost_usd cannot be negative.")
+
+        except (InvalidOperation, ValueError):
+            errors.append(
+                "cost_usd must be a valid decimal number."
+            )
+
+    # HTTP status validation
+    status_value = _text(row.get("status_code"))
     status_code = None
 
-    try:
-        status_code = int(row.get("status_code", ""))
-        if status_code not in ALLOWED_STATUS:
-            errors.append(
-                f"Undocumented synthetic status_code: {status_code}."
-            )
-    except (TypeError, ValueError):
-        if row.get("status_code", "").strip():
+    if status_value:
+        try:
+            status_code = int(status_value)
+
+            if status_code not in ALLOWED_STATUS:
+                errors.append(
+                    f"Undocumented synthetic status_code: {status_code}."
+                )
+
+        except ValueError:
             errors.append("status_code must be an integer.")
 
-    success = row.get("success", "")
+    # Success flag validation
+    success = _text(row.get("success"))
 
     if success not in {"0", "1"}:
-        errors.append("success must be 0 or 1.")
+        if success:
+            errors.append("success must be 0 or 1.")
+
     elif status_code in ALLOWED_STATUS:
         expected_success = "1" if status_code == 200 else "0"
+
         if success != expected_success:
             errors.append(
                 "success does not match the documented status_code mapping."
             )
 
+    # Latency validation
     parse_optional_integer(
-        row.get("latency_ms", ""), "latency_ms", errors
+        row.get("latency_ms"),
+        "latency_ms",
+        errors,
+        warnings,
     )
 
     return errors
 
 
+def _classify(errors, warnings):
+    """Classify a record as valid, warning, or invalid."""
+    if errors:
+        return "invalid"
+
+    if warnings:
+        return "warning"
+
+    return "valid"
 
 
-def validate_file(path, expected_valid):
-    """Validate CSV structure and record contents."""
+def validate_file(path, expected_valid, duplicate_ids=None):
+    """Validate a CSV file and classify every record.
 
+    If duplicate_ids is provided, it is used to check duplicates across
+    multiple files. Otherwise, duplicates are checked within this file.
+    """
+    path = Path(path)
     headers, rows = read_rows(path)
 
-    # Check required columns.
     missing_columns = [
         field for field in FIELDS
         if field not in headers
     ]
 
-    request_id_counts = {}
+    file_errors = [
+        f"Missing required column: {name}"
+        for name in missing_columns
+    ]
 
-    for row in rows:
-        request_id = (row.get("request_id") or "").strip()
+    if duplicate_ids is None:
+        counts = Counter(
+            _text(row.get("request_id"))
+            for row in rows
+            if _text(row.get("request_id"))
+        )
 
-        if request_id:
-            request_id_counts[request_id] = (
-                request_id_counts.get(request_id, 0) + 1
-            )
+        duplicate_ids = {
+            request_id
+            for request_id, count in counts.items()
+            if count > 1
+        }
 
-    duplicate_ids = {
-        request_id
-        for request_id, count in request_id_counts.items()
-        if count > 1
-    }
-
+    record_results = []
     record_errors = []
-    record_errors = []
+    record_warnings = []
 
-    if missing_columns:
-        record_errors.append({
-            "row_number": 1,
-            "request_id": "",
-            "errors": [
-                f"Missing required column: {name}"
-                for name in missing_columns
-            ],
-        })
-
-    # An empty CSV is invalid, even when its headers are correct.
     if not rows:
-        record_errors.append({
-            "row_number": 0,
-            "request_id": "",
-            "errors": [
-                "CSV dataset is empty. At least one data record is required."
-            ],
-        })
+        file_errors.append(
+            "CSV dataset is empty. At least one data record is required."
+        )
 
     for index, row in enumerate(rows, start=2):
-        structural_errors = []
+        errors = []
+        warnings = []
 
-        # Detect extra values beyond the expected columns.
+        # Extra CSV values
         if row.get(None) is not None:
-            structural_errors.append(
+            errors.append(
                 "CSV row contains extra values beyond the expected columns."
             )
 
-        # Detect missing CSV cells.
+        # Missing CSV cells
         missing_values = [
             field for field in FIELDS
             if field in headers and row.get(field) is None
         ]
 
         if missing_values:
-            structural_errors.append(
+            errors.append(
                 "CSV row has fewer values than expected. "
                 f"Missing values for: {', '.join(missing_values)}."
             )
 
-        # Prepare the row for normal field validation.
         clean_row = {
-            field: (
-                row.get(field, "")
-                if row.get(field) is not None
-                else ""
-            )
+            field: _text(row.get(field))
             for field in FIELDS
         }
 
-        # Combine structure errors and field validation errors.
-        errors = structural_errors + validate_row(
-            clean_row,
-            index,
-            duplicate_ids,
+        errors.extend(
+            validate_row(
+                clean_row,
+                index,
+                duplicate_ids,
+                warnings,
+            )
         )
+
+        classification = _classify(errors, warnings)
+
+        result = {
+            "row_number": index,
+            "request_id": clean_row.get("request_id", ""),
+            "classification": classification,
+            "errors": errors,
+            "warnings": warnings,
+        }
+
+        record_results.append(result)
 
         if errors:
             record_errors.append({
@@ -270,25 +383,41 @@ def validate_file(path, expected_valid):
                 "errors": errors,
             })
 
-    invalid_row_count = len(record_errors)
+        if warnings:
+            record_warnings.append({
+                "row_number": index,
+                "request_id": clean_row.get("request_id", ""),
+                "warnings": warnings,
+            })
 
-    # Empty datasets must always fail validation.
-    if not rows:
+    valid_rows = sum(
+        item["classification"] == "valid"
+        for item in record_results
+    )
+
+    warning_rows = sum(
+        item["classification"] == "warning"
+        for item in record_results
+    )
+
+    invalid_rows = sum(
+        item["classification"] == "invalid"
+        for item in record_results
+    )
+
+    # Warnings are non-fatal.
+    if file_errors:
         status = "failed"
 
-    # Compare results with the expected dataset purpose.
-    elif expected_valid and invalid_row_count == 0:
-        status = "passed"
-
-    elif not expected_valid and invalid_row_count > 0:
-        status = "passed"
+    elif expected_valid:
+        status = "passed" if invalid_rows == 0 else "failed"
 
     else:
-        status = "failed"
+        status = "passed" if invalid_rows > 0 else "failed"
 
-    if path.is_relative_to(BASE_DIR):
+    try:
         display_path = str(path.relative_to(BASE_DIR))
-    else:
+    except ValueError:
         display_path = path.name
 
     return {
@@ -297,44 +426,79 @@ def validate_file(path, expected_valid):
             "valid_only" if expected_valid else "deliberately_invalid"
         ),
         "total_records": len(rows),
-        "rows_with_errors": invalid_row_count,
+        "valid_records": valid_rows,
+        "warning_records": warning_rows,
+        "invalid_records": invalid_rows,
+        "rows_with_errors": invalid_rows,
+        "rows_with_warnings": warning_rows,
         "status": status,
         "missing_columns": missing_columns,
+        "file_errors": file_errors,
+        "record_results": record_results,
         "record_errors": record_errors,
+        "record_warnings": record_warnings,
     }
 
 
 def build_report(valid_path=VALID_FILE, invalid_path=INVALID_FILE):
+    """Validate both files and enforce request ID uniqueness across them."""
+    duplicate_ids = find_duplicate_request_ids([
+        valid_path,
+        invalid_path,
+    ])
+
     valid_result = validate_file(
         valid_path,
         expected_valid=True,
+        duplicate_ids=duplicate_ids,
     )
 
     invalid_result = validate_file(
         invalid_path,
         expected_valid=False,
+        duplicate_ids=duplicate_ids,
     )
 
-    total = (
-        valid_result["total_records"]
-        + invalid_result["total_records"]
+    file_results = (valid_result, invalid_result)
+
+    total = sum(
+        result["total_records"]
+        for result in file_results
     )
 
-    valid_rows = (
-        valid_result["total_records"]
-        - valid_result["rows_with_errors"]
+    valid_count = sum(
+        result["valid_records"]
+        for result in file_results
     )
 
-    invalid_rows = total - valid_rows
+    warning_count = sum(
+        result["warning_records"]
+        for result in file_results
+    )
 
-    report = {
+    invalid_count = sum(
+        result["invalid_records"]
+        for result in file_results
+    )
+
+    return {
         "report_name": "AI Usage Data Quality Report",
+        "classification_guide": {
+            "valid": "No validation errors or warnings were found.",
+            "warning": (
+                "No validation errors were found, but optional "
+                "information is unknown or cannot be checked."
+            ),
+            "invalid": "One or more validation errors were found.",
+        },
         "summary": {
             "total_records_across_files": total,
-            "valid_records": valid_rows,
-            "invalid_records": invalid_rows,
+            "valid_records": valid_count,
+            "warning_records": warning_count,
+            "invalid_records": invalid_count,
             "valid_file_status": valid_result["status"],
             "invalid_file_status": invalid_result["status"],
+            "duplicate_request_ids_across_files": sorted(duplicate_ids),
         },
         "files": {
             "valid_dataset": valid_result,
@@ -342,12 +506,13 @@ def build_report(valid_path=VALID_FILE, invalid_path=INVALID_FILE):
         },
     }
 
-    return report
-
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Validate both synthetic CSV datasets."
+        description=(
+            "Validate both synthetic CSV datasets "
+            "and write a JSON report."
+        )
     )
 
     parser.add_argument(
@@ -385,6 +550,8 @@ def main():
         encoding="utf-8",
     )
 
+    summary = report["summary"]
+
     print(
         "Valid dataset status: "
         f"{report['files']['valid_dataset']['status']}"
@@ -396,8 +563,14 @@ def main():
     )
 
     print(
-        "Total records: "
-        f"{report['summary']['total_records_across_files']}"
+        f"Total records: {summary['total_records_across_files']}"
+    )
+
+    print(
+        "Classifications: "
+        f"{summary['valid_records']} valid, "
+        f"{summary['warning_records']} warning, "
+        f"{summary['invalid_records']} invalid"
     )
 
     print(f"Report saved to: {args.report}")
