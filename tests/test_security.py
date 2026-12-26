@@ -137,3 +137,122 @@ def test_audit_records_user_and_department(sent, monkeypatch):
     assert r.status_code == 200
     row = audit_rows()[0]
     assert (row["user_name"], row["department"], row["provider"]) == ("alice", "Engineering", "groq")
+
+
+# ------------------------------------------------------------ ready-made types (off until added)
+
+def only(rule, action="mask"):
+    return {**{name: "off" for name in security.DEFAULTS}, rule: action}
+
+
+READY_MADE = {
+    "private_key": ("key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----\nthanks",
+                    "key:\n[PRIVATE_KEY]\nthanks"),
+    "login_token": ("use eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.c2lnbmF0dXJl now", "use [LOGIN_TOKEN] now"),
+    "database_url": ("at postgresql+psycopg2://bob:p@ss@db.corp/x ok", "at [DATABASE_ADDRESS] ok"),
+    "iban": ("pay DE89 3704 0044 0532 0130 00 TODAY", "pay [IBAN] TODAY"),
+    "ip_address": ("server 192.168.1.20.", "server [IP_ADDRESS]."),
+}
+
+
+def test_ready_made_types_start_off_and_find_their_kind():
+    assert set(READY_MADE) == set(security.OPTIONAL)
+    for rule, (text, cleaned) in READY_MADE.items():
+        assert security.get_rule_actions()[rule] == "off"
+        assert security.scan_prompt(text, only(rule))["text"] == cleaned, rule
+
+
+def test_ready_made_types_leave_lookalikes_alone():
+    for rule, text in (("iban", "DE89 3704 0044 0532 0130 01"), ("ip_address", "version 1.2.3.4.5 or 300.1.1.1"),
+                       ("database_url", "https://example.com:80/a@b"), ("login_token", "eyJhbGciOiJIUzI1.abc")):
+        assert security.scan_prompt(text, only(rule))["findings"] == [], rule
+
+
+def test_a_cut_off_private_key_is_hidden_to_the_end():
+    text = "-----BEGIN PRIVATE KEY-----\nMIIsecretpart"
+    assert security.scan_prompt(text, only("private_key"))["text"] == "[PRIVATE_KEY]"
+
+
+# ------------------------------------------------------------ the company's own words
+
+def test_own_words_are_hidden_as_whole_words_in_any_case():
+    security.save_custom_rule("Client names", ["Siam Steel", "ABC"], "mask")
+    r = security.scan_prompt("siam  steel and abc, not ABCD or xABC")
+    assert r["text"] == "[CLIENT NAMES] and [CLIENT NAMES], not ABCD or xABC"
+    assert r["findings"] == [{"rule": "Client names", "action": "mask", "count": 2}]
+
+
+def test_hash_means_one_digit_and_signs_are_literal():
+    security.save_custom_rule("Staff IDs", ["EMP-###", "a.c+"], "mask")
+    r = security.scan_prompt("EMP-123 EMP-1234 EMP-12 abc+ a.c+")
+    assert r["text"] == "[STAFF IDS] EMP-1234 EMP-12 abc+ [STAFF IDS]"
+
+
+def test_thai_words_are_found_inside_a_sentence():
+    word = "\u0e42\u0e04\u0e23\u0e07\u0e01\u0e32\u0e23\u0e25\u0e31\u0e1a"
+    security.save_custom_rule("Projects", [word], "mask")
+    assert security.scan_prompt("\u0e40\u0e23\u0e37\u0e48\u0e2d\u0e07" + word + "\u0e19\u0e35\u0e49")["findings"][0]["count"] == 1
+
+
+def test_a_stop_word_wins_over_hiding():
+    security.save_custom_rule("Clients", ["Siam Lotus Steel"], "mask")
+    security.save_custom_rule("Secret", ["Lotus"], "block")
+    assert security.scan_prompt("about Siam Lotus Steel")["blocked"] == ["Secret"]
+    assert security.scan_prompt("mail lotus@corp.com")["blocked"] == ["Secret"]  # even inside a hidden email
+
+
+def test_typing_brackets_does_not_get_a_word_through():
+    security.save_custom_rule("Project Lotus", ["Project Lotus"], "mask")
+    assert security.scan_prompt("[PROJECT LOTUS]")["findings"][0]["count"] == 1
+
+
+def test_own_words_do_not_touch_built_in_placeholders():
+    security.save_custom_rule("Words", ["email"], "mask")
+    assert security.scan_prompt("email bob@corp.com")["text"] == "[WORDS] [EMAIL]"
+
+
+def test_own_rule_can_be_changed_and_deleted():
+    rule_id = security.save_custom_rule("Clients", ["Siam Steel"], "mask")
+    security.set_custom_action(rule_id, "off")
+    assert security.scan_prompt("Siam Steel")["findings"] == []
+    security.save_custom_rule("Customers", ["ABC Bank"], "block", rule_id)
+    assert security.scan_prompt("ABC Bank")["blocked"] == ["Customers"]
+    assert security.delete_custom_rule(rule_id) == "Customers"
+    assert security.list_custom_rules() == []
+    for call in (lambda: security.delete_custom_rule(rule_id), lambda: security.set_custom_action(rule_id, "mask"),
+                 lambda: security.save_custom_rule("Again", ["ABC Bank"], "mask", rule_id)):
+        with pytest.raises(users.GovernanceError):
+            call()
+
+
+@pytest.mark.parametrize(("name", "words", "action"), [
+    ("ab", ["Siam Steel"], "mask"), ("Bad\nname", ["x" * 200], "mask"), ("\u0e25\u0e31\u0e1a", ["Siam Steel"], "mask"),
+    ("Credit card", ["Siam Steel"], "mask"), ("Fine", [], "mask"), ("Fine", ["  ", "a"], "mask"), ("Fine", ["A##"], "mask"),
+    ("Fine", ["..."], "mask"), ("Fine", ["Siam Steel"], "explode"), ("Fine", [f"word {i}" for i in range(51)], "mask"),
+])
+def test_bad_own_rules_are_refused(name, words, action):
+    with pytest.raises(users.GovernanceError):
+        security.save_custom_rule(name, words, action)
+    assert security.list_custom_rules() == []
+
+
+def test_same_name_twice_and_too_many_rules_are_refused(monkeypatch):
+    security.save_custom_rule("Clients", ["Siam Steel"], "mask")
+    with pytest.raises(users.GovernanceError):
+        security.save_custom_rule("clients", ["ABC Bank"], "mask")
+    monkeypatch.setattr(security, "MAX_CUSTOM_RULES", 1)
+    with pytest.raises(users.GovernanceError):
+        security.save_custom_rule("More", ["ABC Bank"], "mask")
+
+
+def test_own_rules_work_through_the_gateway(sent):
+    security.save_custom_rule("Client names", ["Siam Steel"], "mask")
+    r = post("Write to Siam Steel")
+    assert r.status_code == 200 and sent["prompt"] == "Write to [CLIENT NAMES]"
+    assert r.headers["x-security-filter"] == "masked: Client names x1"
+    assert "Siam" not in str(tuple(audit_rows()[0]))
+    sent.clear()
+    security.save_custom_rule("Secret", ["Project Lotus"], "block")
+    r = post("Plan for project lotus")
+    assert r.status_code == 400 and "Secret" in r.json()["detail"] and "lotus" not in r.json()["detail"].lower()
+    assert sent == {}

@@ -8,6 +8,8 @@ Security: PBKDF2 passwords, HttpOnly + SameSite=Strict session cookie, JSON-only
 Origin check, login rate limit, strict Content-Security-Policy. The server listens on
 127.0.0.1 only, so other computers cannot reach it.
 """
+import os
+import socket
 import time
 from decimal import Decimal
 from pathlib import Path
@@ -17,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app.governance import accounts, admins, analytics, budgets, providers, security, users
+from app.governance import accounts, admins, analytics, backup, budgets, providers, security, users
 from app.governance.users import GovernanceError
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -167,22 +169,39 @@ def change_password(body: PasswordChange, request: Request, admin: dict = Depend
 
 
 # ---------------------------------------------------------------- numbers
+USER_LIMIT = 100  # the Usage page says so when the list is cut here
+
+
 @protected.get("/summary")
 def summary(days: int = Query(30, ge=1, le=365)):
     return {
         "days": days,
+        "user_limit": USER_LIMIT,
         "kpis": analytics.kpis(days),
         "budgets": budgets.all_budget_status(),
         "daily": analytics.daily(days),
         "by_department": analytics.by_department(days),
-        "by_user": analytics.by_user(days, limit=15),
+        "by_user": analytics.by_user(days, limit=USER_LIMIT),
         "by_model": analytics.by_model(days),
         "outcomes": analytics.outcomes(days),
         "security": analytics.security_summary(days),
+        "filter_on": security.filter_enabled(),
         "rules": security.get_rule_actions(),
+        "optional_rules": security.OPTIONAL,
+        "custom_rules": security.list_custom_rules(),
         "audit": security.recent_audit(20),
-        "requests": analytics.recent_requests(100),
     }
+
+
+@protected.get("/requests")
+def request_log(days: int = Query(30, ge=1, le=365), outcome: str = Query("", max_length=20),
+                user: str = Query("", max_length=60), provider: str = Query("", max_length=60),
+                before_time: str = Query("", max_length=40), before_id: int = Query(0, ge=0, le=2**62),
+                limit: int = Query(50, ge=1, le=500)):
+    """One page of the request log. The filter lists come with the first page only."""
+    before = (before_time, before_id) if before_time else None
+    page = analytics.request_page(days, outcome=outcome, user=user, provider=provider, before=before, limit=limit)
+    return page if before else {**page, **analytics.log_choices(days)}
 
 
 # ---------------------------------------------------------------- management
@@ -192,6 +211,11 @@ class DepartmentIn(BaseModel):
 
 class UserIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
+    department: str = Field(min_length=1, max_length=60)
+    email: str | None = Field(default=None, max_length=300)   # none = a program: it gets an API key instead
+
+
+class MoveIn(BaseModel):
     department: str = Field(min_length=1, max_length=60)
 
 
@@ -240,6 +264,22 @@ class RuleIn(BaseModel):
     action: str = Field(max_length=10)
 
 
+class CustomRuleIn(BaseModel):
+    name: str = Field(max_length=60)
+    words: list[str] = Field(max_length=200)
+    action: str = Field(max_length=10)
+
+
+class CustomActionIn(BaseModel):
+    action: str = Field(max_length=10)
+
+
+class TryIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    draft: CustomRuleIn | None = None   # a rule that is not saved yet
+    draft_id: int | None = None         # the saved rule that the draft would replace
+
+
 def _run(admin: dict, action: str, detail: str, fn):
     """Run a management change, turn friendly errors into HTTP 400 and log who did it."""
     try:
@@ -261,7 +301,7 @@ def manage_overview():
         "users": users.list_users(),
         "signups": accounts.list_signups(),
         "rules": security.get_rule_actions(),
-        "actions": admins.recent_actions(20),
+        "actions": admins.recent_actions(50),
     }
 
 
@@ -273,6 +313,12 @@ def add_department(body: DepartmentIn, admin: dict = Depends(current_admin)):
 
 @protected.post("/users")
 def add_user(body: UserIn, admin: dict = Depends(current_admin)):
+    """With an email: a person, who signs in with the password returned here (shown once). Without: an API key."""
+    if body.email is not None:
+        password = _run(admin, "added user", f"{body.name.strip()} ({body.department})",
+                        lambda: accounts.add_person(body.name, body.department, body.email))
+        return {"ok": True, "user": body.name.strip(), "email": body.email.strip().lower(), "password": password}
+
     def make():
         users.create_user(body.name, body.department)
         return users.create_api_key(body.name.strip())
@@ -286,7 +332,7 @@ class ApproveIn(BaseModel):
 
 class LoginSetIn(BaseModel):
     email: str = Field(max_length=300)
-    password: str = Field(max_length=300)
+    password: str | None = Field(default=None, max_length=300)   # none = make one up and return it once
 
 
 @protected.post("/signups/{signup_id}/approve")
@@ -304,7 +350,14 @@ def reject_signup(signup_id: int, admin: dict = Depends(current_admin)):
 
 @protected.post("/users/{name}/login")
 def set_user_login(name: str, body: LoginSetIn, admin: dict = Depends(current_admin)):
-    _run(admin, "set login", name, lambda: accounts.set_login(name, body.email, body.password))
+    password = body.password or admins.new_password()
+    _run(admin, "set login", name, lambda: accounts.set_login(name, body.email, password))
+    return {"ok": True} if body.password else {"ok": True, "user": name, "email": body.email.strip().lower(), "password": password}
+
+
+@protected.post("/users/{name}/department")
+def move_user(name: str, body: MoveIn, admin: dict = Depends(current_admin)):
+    _run(admin, "moved user", f"{name} -> {body.department}", lambda: users.move_user(name, body.department))
     return {"ok": True}
 
 
@@ -361,7 +414,10 @@ def set_budget(body: BudgetIn, admin: dict = Depends(current_admin)):
 
 @protected.get("/providers")
 def list_providers():
-    return {"providers": providers.list_providers()}
+    tests, month = providers.last_tests(), analytics.providers_this_month()
+    nothing = {"cost_usd": 0, "requests": 0, "last_answer": None}
+    return {"providers": [{**p, "test": tests.get(p["name"]), "month": month.get(p["name"], nothing)}
+                          for p in providers.list_providers()]}
 
 
 @protected.post("/providers")
@@ -416,13 +472,24 @@ async def discover_models(body: DiscoverIn):
         return {"ok": False, "models": [], "message": "The provider answered, but not with a model list. Type the model name yourself."}
     if not models:
         return {"ok": True, "models": [], "message": "The key works, but no models were listed. Type the model name yourself."}
-    return {"ok": True, "models": models, "message": f"Key accepted. {len(models)} models found."}
+    prices = {model: {"in": float(p_in), "out": float(p_out)} for model, (p_in, p_out) in providers.model_prices(name).items()}
+    return {"ok": True, "models": models, "prices": prices, "message": f"Key accepted. {len(models)} models found."}
 
 
 @protected.post("/providers/{name}/delete")
 def delete_provider(name: str, admin: dict = Depends(current_admin)):
     _run(admin, "removed provider", name.strip().lower(), lambda: providers.delete_provider(name))
     return {"ok": True}
+
+
+# (part of the gateway's explanation, what the list shows)
+TEST_RESULTS = [("rejected the API key", "Key rejected"), ("payment is required", "No credit left"),
+                ("rate limit or quota", "Busy or out of quota"), ("model was not found", "Model not found"),
+                ("timed out", "Too slow"), ("Could not connect", "Cannot be reached")]
+
+
+def _test_result(message: str) -> str:
+    return next((result for part, result in TEST_RESULTS if part in message), "Not working")
 
 
 @protected.post("/providers/{name}/test")
@@ -436,12 +503,16 @@ async def test_provider(name: str, admin: dict = Depends(current_admin)):
         result = await gateway_request(GatewayRequest(provider=name, prompt="Reply with the single word: OK"))
         seconds = time.perf_counter() - started
         admins.log_action(admin["username"], "tested provider", f"{name}: ok")
-        return {"ok": True, "status": 200, "message": f"Connected. {result.model} answered in {seconds:.1f} s."}
+        message = f"Connected. {result.model} answered in {seconds:.1f} s."
+        providers.record_test(name, True, "Working", message)
+        return {"ok": True, "status": 200, "message": message}
     except HTTPException as exc:
         admins.log_action(admin["username"], "tested provider", f"{name}: HTTP {exc.status_code}")
         detail = exc.detail if isinstance(exc.detail, str) else "The request failed."
         if exc.status_code == 422:
             detail = "This provider is not set up yet. Save its settings first."
+        else:
+            providers.record_test(name, False, _test_result(detail), detail)
         return {"ok": False, "status": exc.status_code, "message": detail}
     except ValueError:
         return {"ok": False, "status": 422, "message": "That is not a valid provider name."}
@@ -452,6 +523,120 @@ def set_rule(body: RuleIn, admin: dict = Depends(current_admin)):
     _run(admin, "changed security rule", f"{body.rule} -> {body.action}",
          lambda: security.set_rule_action(body.rule, body.action))
     return {"ok": True}
+
+
+# The words themselves may be confidential (project or client names), so the activity log keeps only the rule's name.
+@protected.post("/rules/custom")
+def add_custom_rule(body: CustomRuleIn, admin: dict = Depends(current_admin)):
+    rule_id = _run(admin, "added security rule", f"{body.name.strip()} -> {body.action}",
+                   lambda: security.save_custom_rule(body.name, body.words, body.action))
+    return {"ok": True, "id": rule_id}
+
+
+@protected.post("/rules/custom/{rule_id}")
+def edit_custom_rule(rule_id: int, body: CustomRuleIn, admin: dict = Depends(current_admin)):
+    _run(admin, "edited security rule", f"{body.name.strip()} -> {body.action}",
+         lambda: security.save_custom_rule(body.name, body.words, body.action, rule_id))
+    return {"ok": True}
+
+
+def _change_named(admin: dict, action: str, change, note: str = "") -> dict:
+    try:
+        name = change()
+    except GovernanceError as exc:
+        raise HTTPException(400, str(exc)) from None
+    admins.log_action(admin["username"], action, name + note)
+    return {"ok": True, "name": name}
+
+
+@protected.post("/rules/custom/{rule_id}/action")
+def set_custom_rule_action(rule_id: int, body: CustomActionIn, admin: dict = Depends(current_admin)):
+    return _change_named(admin, "changed security rule", lambda: security.set_custom_action(rule_id, body.action),
+                          f" -> {body.action}")
+
+
+@protected.post("/rules/custom/{rule_id}/delete")
+def remove_custom_rule(rule_id: int, admin: dict = Depends(current_admin)):
+    return _change_named(admin, "deleted security rule", lambda: security.delete_custom_rule(rule_id))
+
+
+@protected.post("/rules/try")
+def try_filter(body: TryIn):
+    """Show what the filter would do with a sample. Nothing is sent to an AI, saved or logged."""
+    custom = security.list_custom_rules()
+    try:
+        if body.draft is not None:
+            draft = security.clean_rule(body.draft.name or "Your rule", body.draft.words, body.draft.action)
+            custom = [r for r in custom if r["id"] != body.draft_id] + [draft]
+    except GovernanceError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return security.scan_prompt(body.text, custom=custom)
+
+
+# ---------------------------------------------------------------- settings
+class AdminIn(BaseModel):
+    username: str = Field(min_length=1, max_length=100)
+
+
+class SignupRulesIn(BaseModel):
+    enabled: bool
+    domain: str = Field(default="", max_length=253)
+
+
+def _network_address(port: int) -> str | None:
+    """How other computers reach this one (best guess), or None without a network."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))  # only picks the network card; no packet is sent
+            return f"http://{s.getsockname()[0]}:{port}"
+    except OSError:
+        return None
+
+
+@protected.get("/settings")
+def settings(request: Request, admin: dict = Depends(current_admin)):
+    return {
+        "admins": [{**a, "me": a["id"] == admin["id"]} for a in admins.list_admins()],
+        "signup": {"enabled": accounts.signup_enabled(), "domain": accounts.signup_domain()},
+        "shared": bool(os.getenv("YANTGUARD_SHARE")),
+        "address": _network_address(request.url.port or 80),
+        "backup": backup.last_backup(),
+    }
+
+
+@protected.post("/settings/signup")
+def save_signup(body: SignupRulesIn, admin: dict = Depends(current_admin)):
+    _run(admin, "changed sign-up rules", ("on" if body.enabled else "off") + (f", only {body.domain}" if body.domain else ""),
+         lambda: accounts.save_signup_rules(body.enabled, body.domain))
+    return {"ok": True}
+
+
+@protected.post("/admins")
+def add_admin(body: AdminIn, admin: dict = Depends(current_admin)):
+    password = admins.new_password()
+    _run(admin, "added admin", body.username.strip(), lambda: admins.create_admin(body.username, password))
+    return {"ok": True, "username": body.username.strip(), "password": password}
+
+
+@protected.post("/admins/{admin_id}/reset")
+def reset_admin(admin_id: int, admin: dict = Depends(current_admin)):
+    if admin_id == admin["id"]:
+        raise HTTPException(400, "Use Change password for your own account.")
+    name = next((a["username"] for a in admins.list_admins() if a["id"] == admin_id), "")
+    username, password = _run(admin, "reset admin password", name, lambda: admins.reset_password(admin_id))
+    return {"ok": True, "username": username, "password": password}
+
+
+@protected.post("/admins/{admin_id}/remove")
+def remove_admin(admin_id: int, admin: dict = Depends(current_admin)):
+    if admin_id == admin["id"]:
+        raise HTTPException(400, "You cannot remove yourself. Another admin can.")
+    return _change_named(admin, "removed admin", lambda: admins.remove_admin(admin_id))
+
+
+@protected.post("/backup")
+def make_backup(admin: dict = Depends(current_admin)):
+    return _run(admin, "made a backup", "", backup.make_backup)
 
 
 api.include_router(protected)

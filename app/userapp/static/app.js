@@ -9,6 +9,114 @@ const el = (tag, attrs, text) => {
 const money = (n) => (n == null ? "-" : "$" + Number(n).toFixed(n && n < 0.01 ? 5 : 4));
 let apiKey = "", providers = [];
 
+// ---------------------------------------------------------------- theme
+function applyTheme(t) {
+  document.documentElement.setAttribute("data-theme", t);
+  try { localStorage.setItem("yc_theme", t); } catch (e) { /* private mode */ }
+  const b = $("theme"); if (b) b.textContent = t === "dark" ? "☀ Light" : "🌙 Dark";
+}
+(function initTheme() {
+  let t = "";
+  try { t = localStorage.getItem("yc_theme") || ""; } catch (e) { /* ignore */ }
+  if (t !== "light" && t !== "dark") t = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  applyTheme(t);
+})();
+
+// ---------------------------------------------------------------- copy
+async function copyText(text, button) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+    try {
+      const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select();
+      ok = document.execCommand("copy"); t.remove();
+    } catch (e2) { ok = false; }
+  }
+  if (button) {
+    const old = button.textContent; button.textContent = ok ? "Copied" : "Could not copy";
+    setTimeout(() => { button.textContent = old; }, 1400);
+  }
+}
+function copyButton(getText) {
+  const b = el("button", { type: "button", class: "mini" }, "Copy");
+  b.addEventListener("click", () => copyText(getText(), b));
+  return b;
+}
+
+// ---------------------------------------------------------------- formatted answers
+// A small Markdown reader: headings, lists, quotes, tables, code blocks, bold, italic, `code`. Everything is
+// built as text nodes, so an answer can never inject HTML or scripts. Links are shown as text, never opened.
+const INLINE = /`([^`\n]+)`|\*\*(.+?)\*\*|(?<![\w*])\*(?!\s)([^*\n]+?)\*(?![\w*])|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g;
+function inline(parent, text) {
+  const re = new RegExp(INLINE.source, "g");   // its own copy: bold/italic call inline() again inside the loop
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+    if (m[1] !== undefined) parent.appendChild(el("code", {}, m[1]));
+    else if (m[2] !== undefined) { const b = el("strong"); inline(b, m[2]); parent.appendChild(b); }
+    else if (m[3] !== undefined) { const i = el("em"); inline(i, m[3]); parent.appendChild(i); }
+    else { parent.appendChild(el("span", { class: "link", title: m[5] }, m[4])); parent.appendChild(document.createTextNode(" (" + m[5] + ")")); }
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+}
+function codeBlock(code, lang) {
+  const box = el("div", { class: "code" }), head = el("div", { class: "code-head" });
+  head.appendChild(el("span", {}, lang || "code")); head.appendChild(copyButton(() => code));
+  const pre = el("pre"); pre.appendChild(el("code", {}, code));
+  box.append(head, pre); return box;
+}
+const cells = (row) => row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const ITEM = /^(\s*)([-*•]|\d+[.)])\s+(.*)$/;
+function renderMarkdown(src) {
+  const root = el("div", { class: "md" });
+  const lines = String(src).replace(/\r\n?/g, "\n").split("\n");
+  let i = 0, para = [], m;
+  const flush = () => { if (para.length) { const p = el("p"); inline(p, para.join("\n")); root.appendChild(p); para = []; } };
+  while (i < lines.length) {
+    const line = lines[i];
+    if ((m = /^\s*```\s*([\w+#.-]*)\s*$/.exec(line))) {
+      flush(); const code = []; i++;
+      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) code.push(lines[i++]);
+      i++; root.appendChild(codeBlock(code.join("\n"), m[1])); continue;
+    }
+    if (!line.trim()) { flush(); i++; continue; }
+    if ((m = /^(#{1,6})\s+(.*)$/.exec(line))) {
+      flush(); const h = el("h" + Math.min(6, m[1].length + 2)); inline(h, m[2]); root.appendChild(h); i++; continue;
+    }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); root.appendChild(el("hr")); i++; continue; }
+    if (/^\s*>/.test(line)) {
+      flush(); const q = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ""));
+      const b = el("blockquote"); inline(b, q.join("\n")); root.appendChild(b); continue;
+    }
+    if (line.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
+      flush(); const wrap = el("div", { class: "table-wrap" }), t = el("table"), hr = el("tr");
+      cells(line).forEach((c) => { const th = el("th"); inline(th, c); hr.appendChild(th); });
+      t.appendChild(el("thead")).appendChild(hr); const body = el("tbody"); i += 2;
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+        const tr = el("tr"); cells(lines[i++]).forEach((c) => { const td = el("td"); inline(td, c); tr.appendChild(td); }); body.appendChild(tr);
+      }
+      t.appendChild(body); wrap.appendChild(t); root.appendChild(wrap); continue;
+    }
+    if ((m = ITEM.exec(line))) {
+      flush(); const ordered = /\d/.test(m[2]), list = el(ordered ? "ol" : "ul");
+      while (i < lines.length) {
+        const it = ITEM.exec(lines[i]);
+        if (it && /\d/.test(it[2]) === ordered) {
+          const li = el("li", it[1].length >= 2 ? { class: "sub" } : {}); inline(li, it[3]); list.appendChild(li); i++;
+        } else if (it === null && lines[i].trim() && /^\s{2,}/.test(lines[i]) && list.lastChild) {
+          list.lastChild.appendChild(document.createTextNode("\n" + lines[i].trim())); i++;
+        } else break;
+      }
+      root.appendChild(list); continue;
+    }
+    para.push(line); i++;
+  }
+  flush();
+  return root;
+}
+
 // The sign-in token stays in this window only (sessionStorage), never in a cookie or the URL.
 const store = {
   get() { try { return sessionStorage.getItem("yg_key") || ""; } catch (e) { return ""; } },
@@ -20,6 +128,8 @@ async function call(path, options) {
     headers: { "Content-Type": "application/json", "X-API-Key": apiKey, ...((options || {}).headers || {}) } });
   let data = {};
   try { data = await r.json(); } catch (e) { /* no body */ }
+  const filtered = r.headers && r.headers.get && r.headers.get("x-security-filter");
+  if (filtered && data && typeof data === "object") data._filter = filtered;
   if (!r.ok) {
     const err = new Error(typeof data.detail === "string" ? data.detail : "Something went wrong. Try again.");
     err.status = r.status; throw err;
@@ -55,6 +165,11 @@ async function enter(key) {
   store.set(key);
   providers = me.providers;
   $("who").textContent = me.user + " · " + me.department;
+  $("greeting").textContent = "Hello, " + String(me.user).split(" ")[0];
+  if (me.limits) { promptLimit = me.limits.prompt_chars || promptLimit; messageLimit = me.limits.message_chars || messageLimit; }
+  $("prompt").maxLength = messageLimit; setCount();
+  showView("chat");
+  loadChats();
   renderBudget(me.budget);
   const sel = $("provider"); sel.replaceChildren();
   providers.forEach((p) => sel.appendChild(el("option", { value: p.name }, p.label)));
@@ -67,13 +182,16 @@ async function enter(key) {
 }
 
 function renderBudget(b) {
-  const box = $("budget");
+  const box = $("budget"); box.replaceChildren();
   if (b.state === "no_budget") { box.hidden = true; return; }
   box.hidden = false;
-  box.className = "msg " + (b.state === "ok" ? "good" : "bad");
-  box.textContent = b.state === "exceeded"
+  box.className = "msg budget-note " + (b.state === "ok" ? "good" : "bad");
+  box.appendChild(el("div", {}, b.state === "exceeded"
     ? "Your department has used its monthly budget (" + money(b.limit) + "). Ask an administrator to raise it."
-    : "Department budget: " + b.percent + "% used, " + money(b.remaining) + " left this month.";
+    : "Department budget: " + b.percent + "% used, " + money(b.remaining) + " left this month."));
+  const bar = el("div", { class: "bar" }), fill = el("span", { class: b.state === "ok" ? "" : b.state });
+  fill.style.width = Math.max(2, Math.min(100, Number(b.percent) || 0)) + "%";
+  bar.appendChild(fill); box.appendChild(bar);
 }
 
 function syncModel() {
@@ -81,7 +199,7 @@ function syncModel() {
   $("model").value = p ? p.model : "";
 }
 
-function showAskError(text) { const b = $("ask-error"); b.hidden = !text; b.textContent = text || ""; }
+function showAskError(text, neutral) { const b = $("ask-error"); b.hidden = !text; b.textContent = text || ""; b.className = neutral ? "msg" : "msg bad"; }
 
 async function loadUsage() {
   const u = await call("/app/api/usage");
@@ -148,62 +266,304 @@ $("form-signup").addEventListener("submit", async (ev) => {
 // ---------------------------------------------------------------- chat
 // The conversation lives only in this tab. The gateway takes one text per request, so each question is sent
 // together with the latest earlier messages, trimmed to fit the 4000-character limit.
-const MAX_PROMPT = 4000, KEEP_TURNS = 8;
+let promptLimit = 12000, messageLimit = 4000;     // replaced by the server's numbers in enter()
+const KEEP_TURNS = 20;
 let chat = [];   // [{role: "user" | "assistant", text}]
+let busy = false, inflight = null, replaceNext = false, lastReplace = false;
 
-function buildPrompt(question) {
+// Returns {prompt, omitted}: omitted = earlier messages that no longer fit and are not sent.
+function buildPrompt(question, history) {
+  history = history || chat;
   const head = "You are a helpful assistant in a chat. Continue the conversation below and answer the last message.\n\n";
   const tail = "User: " + question + "\nAssistant:";
-  let room = MAX_PROMPT - head.length - tail.length - 20, lines = [];
-  for (const m of chat.slice(-KEEP_TURNS * 2).reverse()) {
+  let room = promptLimit - head.length - tail.length - 20, lines = [];
+  for (const m of history.slice(-KEEP_TURNS * 2).reverse()) {
     const line = (m.role === "user" ? "User: " : "Assistant: ") + m.text + "\n";
     if (line.length > room) break;
     lines.unshift(line); room -= line.length;
   }
-  return lines.length ? head + lines.join("") + tail : question;
+  return { prompt: lines.length ? head + lines.join("") + tail : question, omitted: history.length - lines.length };
 }
 
-function bubble(kind, text, note) {
-  const b = el("div", { class: "bubble " + kind }, text);
-  if (note) b.appendChild(el("small", {}, note));
-  const box = $("messages"); box.appendChild(b); box.scrollTop = box.scrollHeight;
+function setCount() { $("count").textContent = $("prompt").value.length + " / " + messageLimit; }
+function updateContextNote() {
+  const n = $("context-note"), hist = replaceNext ? chat.slice(0, -2) : chat;
+  const omitted = hist.length ? buildPrompt("", hist).omitted : 0;
+  n.hidden = omitted === 0;
+  n.textContent = omitted ? "Older messages (" + omitted + ") are no longer sent to the AI, so it may not remember them. Start a new chat for a fresh start." : "";
+}
+function syncLastActions() { $("last-actions").hidden = busy || chat.length < 2; }
+function setReplaceNext(v) { replaceNext = v; $("edit-banner").hidden = !v; updateContextNote(); }
+function filterNote(h) {
+  if (!h) return "";
+  return "🔒 Hidden before sending: " + h.replace(/^masked:\s*/, "").replace(/_/g, " ").replace(/ x(\d+)/g, " ×$1");
+}
+function lastBubble(cls) {
+  const kids = $("messages").children;
+  for (let i = kids.length - 1; i >= 0; i--) if (kids[i].className === cls) return kids[i];
+  return null;
+}
+
+let lastQuestion = "";
+
+function scrollDown() { const box = $("scroll"); box.scrollTop = box.scrollHeight; }
+function syncWelcome() { $("welcome").hidden = $("messages").children.length > 0; }
+
+// kind: "me" | "ai" | "ai wait" | "ai fail". Answers ("ai") are formatted; the others are plain text.
+function bubble(kind, text, note, filter) {
+  let b;
+  if (kind === "ai") {
+    b = el("div", { class: "bubble ai" });
+    b.appendChild(renderMarkdown(text));
+    const meta = el("div", { class: "meta" });
+    if (note) meta.appendChild(el("small", {}, note));
+    if (filter) meta.appendChild(el("small", { class: "filter", title: "The security filter replaced these before the AI saw your message. Earlier messages of this chat that are sent as context are counted too." }, filter));
+    meta.appendChild(copyButton(() => text)); b.appendChild(meta);
+  } else if (kind === "ai wait") {
+    b = el("div", { class: "bubble ai wait" });
+    const dots = el("span", { class: "dots" }); for (let n = 0; n < 3; n++) dots.appendChild(el("span"));
+    b.append(dots, el("span", { class: "sr-only" }, " " + text));
+  } else {
+    b = el("div", { class: "bubble " + kind }, text);
+    if (note) b.appendChild(el("small", {}, note));
+  }
+  $("messages").appendChild(b); syncWelcome(); scrollDown();
   return b;
 }
 
-function resetChat() { chat = []; $("messages").replaceChildren(); showAskError(""); $("prompt").value = ""; $("count").textContent = "0 / 4000"; }
+function growPrompt() { const t = $("prompt"); t.style.height = "auto"; t.style.height = Math.min(200, t.scrollHeight) + "px"; }
+function resetChat() {
+  chat = []; $("messages").replaceChildren(); showAskError(""); $("prompt").value = ""; setCount();
+  $("chat-title").textContent = "New chat"; lastQuestion = ""; currentChatId = null; growPrompt(); syncWelcome();
+  setReplaceNext(false); syncLastActions();
+  if (typeof renderChatList === "function") renderChatList();
+}
+
+function showView(name) {
+  ["chat", "usage", "account"].forEach((v) => {
+    $("view-" + v).hidden = v !== name; $("nav-" + v).classList.toggle("active", v === name);
+  });
+  $("sidebar").classList.remove("open");
+  if (name === "chat") $("prompt").focus();
+}
+$("nav-chat").addEventListener("click", () => showView("chat"));
+$("nav-usage").addEventListener("click", () => { showView("usage"); loadUsage().catch(() => {}); });
+$("nav-account").addEventListener("click", () => showView("account"));
+$("toggle-side").addEventListener("click", () => $("sidebar").classList.toggle("open"));
+$("theme").addEventListener("click", () => applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark"));
+document.querySelectorAll(".example").forEach((b) => b.addEventListener("click", () => {
+  $("prompt").value = b.dataset.text || ""; $("prompt").dispatchEvent(new Event("input")); $("prompt").focus();
+}));
+
+// ---------------------------------------------------------------- saved chats (kept on the company server, yours only)
+let currentChatId = null, chatList = [];
+
+function dayGroup(iso) {
+  const d = new Date(iso); if (isNaN(d)) return "Earlier";
+  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((start(new Date()) - start(d)) / 86400000);
+  return days <= 0 ? "Today" : days === 1 ? "Yesterday" : days < 8 ? "Previous 7 days" : "Earlier";
+}
+
+function renderChatList() {
+  const box = $("chat-list"), q = $("chat-search").value.trim().toLowerCase();
+  box.replaceChildren();
+  const shown = chatList.filter((c) => !q || c.title.toLowerCase().includes(q));
+  if (!shown.length) { box.appendChild(el("p", { class: "chat-empty" }, chatList.length ? "No chat matches." : "Your chats will appear here.")); return; }
+  let group = "";
+  shown.forEach((c) => {
+    const g = dayGroup(c.updated_at);
+    if (g !== group) { group = g; box.appendChild(el("div", { class: "chat-group" }, g)); }
+    box.appendChild(chatItem(c));
+  });
+}
+
+function chatItem(c) {
+  const row = el("div", { class: "chat-item" + (c.id === currentChatId ? " active" : ""), "data-id": String(c.id) });
+  const open = el("button", { type: "button", class: "chat-name", title: c.title }, c.title);
+  open.addEventListener("click", () => openChat(c.id));
+  const actions = el("div", { class: "chat-actions" });
+  const edit = el("button", { type: "button", class: "mini", "aria-label": "Rename", title: "Rename" }, "✎");
+  edit.addEventListener("click", () => startRename(row, c));
+  const del = el("button", { type: "button", class: "mini", "aria-label": "Delete", title: "Delete" }, "🗑");
+  let armed = 0;
+  del.addEventListener("click", async () => {      // two clicks: the first one only asks "Sure?"
+    if (!armed) {
+      armed = setTimeout(() => { armed = 0; del.textContent = "🗑"; del.classList.remove("sure"); }, 3000);
+      del.textContent = "Sure?"; del.classList.add("sure"); return;
+    }
+    clearTimeout(armed); armed = 0;
+    try {
+      await call("/app/api/chats/" + c.id + "/delete", { method: "POST", body: "{}" });
+      if (currentChatId === c.id) resetChat();
+      await loadChats();
+    } catch (e) { showAskError(explain(e)); }
+  });
+  actions.append(edit, del); row.append(open, actions);
+  return row;
+}
+
+function startRename(row, c) {
+  const input = el("input", { type: "text", class: "chat-rename", maxlength: "80" }); input.value = c.title;
+  row.replaceChildren(input); input.focus(); input.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return; done = true;
+    const title = input.value.trim();
+    if (save && title && title !== c.title) {
+      try {
+        await call("/app/api/chats/" + c.id + "/rename", { method: "POST", body: JSON.stringify({ title }) });
+        if (currentChatId === c.id) $("chat-title").textContent = title;
+      } catch (e) { showAskError(explain(e)); }
+    }
+    await loadChats();
+  };
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") { ev.preventDefault(); finish(true); } else if (ev.key === "Escape") finish(false);
+  });
+  input.addEventListener("blur", () => finish(true));
+}
+
+async function loadChats() {
+  try { chatList = (await call("/app/api/chats")).chats; } catch (e) { chatList = []; }
+  renderChatList();
+}
+
+async function openChat(id) {
+  try {
+    const c = await call("/app/api/chats/" + id);
+    resetChat(); currentChatId = c.id; $("chat-title").textContent = c.title;
+    c.messages.forEach((m) => {
+      if (m.role === "user") bubble("me", m.content);
+      else bubble("ai", m.content, [m.provider, m.model, m.tokens != null ? m.tokens + " tokens" : ""].filter(Boolean).join(" · "));
+      chat.push({ role: m.role, text: m.content });
+    });
+    setReplaceNext(false); syncLastActions(); updateContextNote();
+    showView("chat"); renderChatList(); scrollDown();
+  } catch (e) { showAskError(explain(e)); if (e.status === 404) loadChats(); }
+}
+
+async function saveExchange(question, r, replace) {
+  try {
+    const out = await call("/app/api/chats/save", { method: "POST", body: JSON.stringify({
+      chat_id: currentChatId, title: currentChatId ? null : question, question, answer: r.answer,
+      provider: r.provider, model: r.model, tokens: (r.usage && r.usage.total_tokens) || 0,
+      replace_last: !!(replace && currentChatId) }) });
+    currentChatId = out.chat_id;
+  } catch (e) { /* the answer is already on screen; it just was not saved */ }
+  await loadChats();
+}
+$("chat-search").addEventListener("input", renderChatList);
 
 $("signout").addEventListener("click", () => {
-  const token = apiKey; apiKey = ""; store.set(""); resetChat(); showSignIn("");
+  if (inflight) inflight.abort();
+  const token = apiKey; apiKey = ""; store.set(""); resetChat(); chatList = []; $("chat-search").value = ""; renderChatList(); showSignIn("");
   fetch("/app/api/logout", { method: "POST", headers: { "X-API-Key": token, "Content-Type": "application/json" } }).catch(() => {});
 });
 $("new-chat").addEventListener("click", () => { resetChat(); $("prompt").focus(); });
 $("provider").addEventListener("change", syncModel);
-$("prompt").addEventListener("input", () => { $("count").textContent = $("prompt").value.length + " / 4000"; });
+$("prompt").addEventListener("input", () => { setCount(); growPrompt(); });
 $("prompt").addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $("form-ask").requestSubmit ? $("form-ask").requestSubmit() : $("form-ask").dispatchEvent(new Event("submit", { cancelable: true })); }
 });
 
-$("form-ask").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const question = $("prompt").value.trim();
-  if (!question || $("ask").disabled) return;
+function setBusy(on) {
+  busy = on; const b = $("ask");
+  b.textContent = on ? "■" : "↑"; b.classList.toggle("stop", on);
+  b.setAttribute("aria-label", on ? "Stop" : "Send"); b.title = on ? "Stop waiting (Esc)" : "Send (Enter)";
+  syncLastActions();
+}
+function stopWaiting() { if (inflight) inflight.abort(); }
+$("ask").addEventListener("click", (ev) => { if (busy) { ev.preventDefault(); stopWaiting(); } });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && busy) stopWaiting(); });
+
+// replace = true: this question and its answer take the place of the last exchange (Regenerate, Edit last message).
+// The old exchange stays on screen, dimmed, until the new answer has arrived.
+async function ask(question, replace) {
+  if (!question || busy || $("ask").disabled) return;
   showAskError("");
-  const prompt = buildPrompt(question);
-  bubble("me", question);
-  $("prompt").value = ""; $("count").textContent = "0 / 4000";
+  const canReplace = !!replace && chat.length >= 2;
+  const { prompt } = buildPrompt(question, canReplace ? chat.slice(0, -2) : chat);
+  const old = canReplace ? [lastBubble("bubble me"), lastBubble("bubble ai")].filter(Boolean) : [];
+  old.forEach((b) => b.classList.add("replacing"));
+  const meBubble = bubble("me", question); lastQuestion = question; lastReplace = canReplace;
+  if (!chat.length) $("chat-title").textContent = question.length > 60 ? question.slice(0, 57) + "..." : question;
+  $("prompt").value = ""; setCount(); growPrompt(); setReplaceNext(false);
   const waiting = bubble("ai wait", "Thinking ...");
-  const button = $("ask"); button.disabled = true;
+  inflight = new AbortController(); setBusy(true);
+  let answered = false;
   try {
-    const r = await call("/api/gateway/request", { method: "POST", body: JSON.stringify({ provider: $("provider").value, prompt }) });
+    const r = await call("/api/gateway/request", { method: "POST", signal: inflight.signal,
+      body: JSON.stringify({ provider: $("provider").value, prompt }) });
+    if (canReplace) { old.forEach((b) => b.remove()); chat.splice(-2, 2); }
     chat.push({ role: "user", text: question }, { role: "assistant", text: r.answer });
     const tokens = (r.usage && r.usage.total_tokens) || 0;
-    waiting.remove(); bubble("ai", r.answer, r.provider + " · " + r.model + " · " + tokens + " tokens");
+    waiting.remove(); bubble("ai", r.answer, r.provider + " · " + r.model + " · " + tokens + " tokens", filterNote(r._filter));
+    answered = true;
+    await saveExchange(question, r, canReplace);
   } catch (e) {
-    waiting.remove();
-    bubble("ai fail", explain(e) + (e.status === 400 ? " Your message was not sent to the AI. Edit it or press New chat." : ""));
-    if (e.status === 401) showSignIn("Your session ended. Sign in again.");
-  } finally { button.disabled = !providers.length; $("prompt").focus(); }
+    waiting.remove(); old.forEach((b) => b.classList.remove("replacing"));
+    if (e && e.name === "AbortError") {            // the person pressed Stop: put the message back in the box
+      meBubble.remove(); syncWelcome(); $("prompt").value = question; setCount(); growPrompt(); setReplaceNext(canReplace);
+      showAskError("Stopped. Your message is back in the box. The AI provider may still have finished that request.", true);
+    } else if (!answered) {
+      const fail = bubble("ai fail", explain(e) + (e.status === 400 ? " Your message was not sent to the AI. Edit it or press New chat." : ""));
+      if (e.status !== 400 && e.status !== 401) {
+        const retry = el("button", { type: "button", class: "mini" }, "Try again");
+        retry.addEventListener("click", () => {
+          const prev = fail.previousElementSibling; if (prev && prev.className === "bubble me") prev.remove();
+          fail.remove(); syncWelcome(); $("prompt").value = lastQuestion; setReplaceNext(lastReplace); $("form-ask").requestSubmit();
+        });
+        fail.appendChild(document.createTextNode(" ")); fail.appendChild(retry);
+      }
+      if (e.status === 401) showSignIn("Your session ended. Sign in again.");
+    }
+  } finally {
+    inflight = null; setBusy(false); $("ask").disabled = !providers.length; $("prompt").focus(); updateContextNote();
+  }
+  if (!answered) return;
   try { const me = await call("/app/api/me"); renderBudget(me.budget); await loadUsage(); } catch (e) { /* the answer is already shown */ }
+}
+
+$("form-ask").addEventListener("submit", (ev) => { ev.preventDefault(); ask($("prompt").value.trim(), replaceNext); });
+$("regen").addEventListener("click", () => { if (!busy && chat.length >= 2) ask(chat[chat.length - 2].text, true); });
+$("edit-last").addEventListener("click", () => {
+  if (busy || chat.length < 2) return;
+  $("prompt").value = chat[chat.length - 2].text; setCount(); growPrompt(); setReplaceNext(true); $("prompt").focus();
+});
+$("edit-cancel").addEventListener("click", () => { $("prompt").value = ""; setCount(); growPrompt(); setReplaceNext(false); });
+
+// ---------------------------------------------------------------- my account
+$("forgot").addEventListener("click", (ev) => { ev.preventDefault(); $("forgot-note").hidden = !$("forgot-note").hidden; });
+
+function say2(id, text, good) { const b = $(id); b.hidden = !text; b.textContent = text || ""; b.className = good ? "msg good" : "msg bad"; }
+$("form-password").addEventListener("submit", async (ev) => {
+  ev.preventDefault(); say2("pw-msg", "");
+  if ($("pw-new").value !== $("pw-confirm").value) { say2("pw-msg", "The two new passwords are not the same."); return; }
+  const button = $("pw-submit"); button.disabled = true;
+  try {
+    const r = await call("/app/api/password", { method: "POST", body: JSON.stringify({ current: $("pw-current").value, new: $("pw-new").value }) });
+    ["pw-current", "pw-new", "pw-confirm"].forEach((id) => { $(id).value = ""; });
+    say2("pw-msg", r.message, true);
+  } catch (e) {
+    if (e.status === 401) showSignIn("Your session ended. Sign in again."); else say2("pw-msg", e instanceof TypeError ? explain(e) : e.message);
+  } finally { button.disabled = false; }
+});
+
+let deleteArmed = 0;
+$("delete-all").addEventListener("click", async () => {
+  const b = $("delete-all");
+  if (!deleteArmed) {                              // two clicks: the first only asks
+    b.textContent = "Click again to delete all my chats"; b.classList.add("sure");
+    deleteArmed = setTimeout(() => { deleteArmed = 0; b.textContent = "Delete all my chats"; b.classList.remove("sure"); }, 4000);
+    return;
+  }
+  clearTimeout(deleteArmed); deleteArmed = 0; b.textContent = "Delete all my chats"; b.classList.remove("sure");
+  try {
+    const r = await call("/app/api/chats/delete-all", { method: "POST", body: "{}" });
+    resetChat(); await loadChats();
+    say2("delete-all-msg", r.deleted ? "Deleted " + r.deleted + (r.deleted === 1 ? " chat." : " chats.") : "You had no saved chats.", true);
+  } catch (e) { say2("delete-all-msg", e instanceof TypeError ? explain(e) : e.message); }
 });
 
 const saved = store.get();
