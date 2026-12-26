@@ -151,7 +151,7 @@ def test_gateway_uses_a_custom_provider_end_to_end(fake):
 
 def test_unknown_or_removed_provider_is_422(fake):
     assert gateway("openai").status_code == 422
-    add_acme(fake)
+    add_acme(fake, price_in=1, price_out=2)  # deny by default: the model needs a price
     assert gateway().status_code == 200
     providers.delete_provider("acme")
     assert gateway().status_code == 422
@@ -159,27 +159,27 @@ def test_unknown_or_removed_provider_is_422(fake):
 
 @pytest.mark.parametrize("status, expected", [(401, 503), (402, 503), (404, 503), (429, 429), (500, 502), (503, 503)])
 def test_provider_errors_map_like_the_built_in_ones_and_leak_nothing(fake, status, expected):
-    add_acme(fake)
+    add_acme(fake, price_in=1, price_out=2)  # deny by default: the model needs a price
     Fake.status = status
     r = gateway()
     assert r.status_code == expected and SECRET not in r.text
 
 
 def test_payment_required_says_so_in_plain_words(fake):
-    add_acme(fake)
+    add_acme(fake, price_in=1, price_out=2)  # deny by default: the model needs a price
     Fake.status = 402
     r = gateway()
     assert r.status_code == 503 and "no credit" in r.json()["detail"]
 
 
 def test_provider_that_is_down_gives_502(fake):
-    add_acme("http://127.0.0.1:9/v1")
+    add_acme("http://127.0.0.1:9/v1", price_in=1, price_out=2)  # deny by default: the model needs a price
     assert gateway().status_code == 502
 
 
 def test_departments_need_permission_for_custom_providers_too(fake, monkeypatch):
     monkeypatch.setenv("YANTGUARD_REQUIRE_KEY", "true")
-    add_acme(fake)
+    add_acme(fake, price_in=1, price_out=2)  # deny by default: the model needs a price
     users.create_department("Eng")
     users.create_user("alice", "Eng")
     key = users.create_api_key("alice")
@@ -208,7 +208,8 @@ def test_key_saved_in_the_dashboard_reaches_the_builtin_client(monkeypatch):
     monkeypatch.setattr(groq_client, "generate", fake_generate)
 
     assert gateway("groq").status_code == 503                        # nothing configured
-    providers.save_provider("groq", api_key="gsk-dashboard-key-1234", model="my-model")
+    providers.save_provider("groq", api_key="gsk-dashboard-key-1234", model="my-model",
+                            price_in=1, price_out=2)  # deny by default: the model needs a price
     assert gateway("groq").status_code == 200
     assert seen == {"key": "gsk-dashboard-key-1234", "model": "my-model"}
     providers.delete_provider("groq")                                # back to nothing
@@ -341,7 +342,8 @@ def test_dashboard_key_is_used_and_env_key_still_ignored(admin, monkeypatch):
 
 # ------------------------------------------------------------ "429 insufficient_quota" means no credit
 def _call(fake):
-    providers.save_provider("acme", base_url=fake, model="m", api_key=SECRET)
+    providers.save_provider("acme", base_url=fake, model="m", api_key=SECRET,
+                            price_in=1, price_out=2)  # deny by default: the model needs a price
     return TestClient(app).post("/api/gateway/request", json={"provider": "acme", "prompt": "hi"})
 
 

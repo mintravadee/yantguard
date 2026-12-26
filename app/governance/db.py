@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS requests (
     status_code       INTEGER NOT NULL,
     success           INTEGER NOT NULL,
     latency_ms        INTEGER,
-    error             TEXT
+    error             TEXT,
+    price_version_id  INTEGER          -- model_pricing_versions.id used for cost_usd; NULL if unknown or older row
 );
 CREATE INDEX IF NOT EXISTS idx_requests_created_at ON requests (created_at);
 
@@ -171,6 +172,9 @@ def init_db() -> None:
         # Older databases: add the nullable preset column. Existing rows keep NULL; no data changes.
         if "preset" not in {r["name"] for r in conn.execute("PRAGMA table_info(providers)")}:
             conn.execute("ALTER TABLE providers ADD COLUMN preset TEXT")
+        # Older databases: add the nullable price version link. Existing rows keep NULL; no data changes.
+        if "price_version_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(requests)")}:
+            conn.execute("ALTER TABLE requests ADD COLUMN price_version_id INTEGER")
         from app.governance.pricing_migration import upgrade
 
         upgrade(conn)
@@ -189,14 +193,15 @@ def log_request(
     error=None,
     user_name=None,
     cost_usd=None,
+    price_version_id=None,
 ) -> None:
     """Insert one row. Prompt text is never stored."""
     with get_conn() as conn:
         conn.execute(
             """INSERT INTO requests
                (user_name, provider, model, prompt_tokens, completion_tokens,
-                total_tokens, cost_usd, status_code, success, latency_ms, error)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                total_tokens, cost_usd, status_code, success, latency_ms, error, price_version_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (user_name, provider, model, prompt_tokens, completion_tokens,
-             total_tokens, cost_usd, status_code, int(success), latency_ms, error),
+             total_tokens, cost_usd, status_code, int(success), latency_ms, error, price_version_id),
         )

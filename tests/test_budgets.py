@@ -1,8 +1,10 @@
+import sqlite3
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app.gateway import groq_client
-from app.governance import budgets, users
+from app.governance import budgets, request_log, users
 from app.governance.db import get_conn, init_db
 from app.governance.users import GovernanceError
 from app.main import app
@@ -96,8 +98,77 @@ def test_raising_or_clearing_budget_unblocks():
     assert budgets.clear_budget("Engineering") == 1
 
 
+def test_spending_exactly_the_limit_blocks_the_next_request():
+    key = users.create_api_key("alice")
+    budgets.set_budget("Engineering", 0.14)
+    for usd in (0.01, 0.01, 0.12):   # adds up to 0.13999999999999999 as floats
+        spend("alice", usd)
+    s = budgets.budget_status("Engineering")
+    assert (s["state"], s["spent"], s["remaining"]) == ("exceeded", 0.14, 0)
+    assert post(key).status_code == 429
+
+
+def test_warning_starts_at_exactly_80_percent():
+    budgets.set_budget("Engineering", 1)
+    spend("alice", 0.7)
+    spend("alice", 0.1)              # adds up to 0.7999999999999999 as floats
+    assert budgets.budget_status("Engineering")["state"] == "warning"
+
+
+def test_smallest_stored_amount_below_the_limit_is_not_blocked():
+    budgets.set_budget("Engineering", 1)
+    spend("alice", 0.99999999)       # costs are stored with 8 decimals
+    assert budgets.budget_status("Engineering")["state"] == "warning"
+    spend("alice", 0.00000001)
+    assert budgets.budget_status("Engineering")["state"] == "exceeded"
+
+
+def test_limit_smaller_than_the_smallest_stored_amount_still_works():
+    budgets.set_budget("Engineering", 0.000000001)
+    assert budgets.budget_status("Engineering")["state"] == "ok"
+    spend("alice", 0.00000001)
+    assert budgets.budget_status("Engineering")["state"] == "exceeded"
+
+
 def test_bad_input():
     with pytest.raises(GovernanceError):
         budgets.set_budget("Engineering", 0)
     with pytest.raises(GovernanceError):
+        budgets.set_budget("Engineering", float("inf"))
+    with pytest.raises(GovernanceError):
         budgets.set_budget("Nope", 5)
+
+
+def _budget_check_fails(monkeypatch):
+    def broken(department):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(request_log, "budget_status", broken)
+
+
+def test_budget_check_error_blocks_department_with_budget_with_503(monkeypatch):
+    key = users.create_api_key("alice")
+    budgets.set_budget("Engineering", 10)
+    _budget_check_fails(monkeypatch)
+    r = post(key)
+    assert r.status_code == 503 and "budget" in r.json()["detail"]
+    with get_conn() as conn:
+        (row,) = conn.execute("SELECT * FROM requests").fetchall()
+    assert row["status_code"] == 503 and row["cost_usd"] is None and "Budget check error" in row["error"]
+
+
+def test_budget_check_error_does_not_affect_department_without_budget(monkeypatch):
+    key = users.create_api_key("alice")
+    _budget_check_fails(monkeypatch)
+    assert post(key).status_code == 200
+
+
+def test_budget_check_error_fails_closed_when_budget_lookup_also_fails(monkeypatch):
+    key = users.create_api_key("alice")
+    _budget_check_fails(monkeypatch)
+
+    def broken(department):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(request_log, "has_budget", broken)
+    assert post(key).status_code == 503

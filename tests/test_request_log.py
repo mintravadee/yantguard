@@ -60,3 +60,25 @@ def test_other_routes_are_not_logged():
 def test_server_start_creates_database():
     with TestClient(app):  # runs the startup (lifespan) code
         assert db_path().exists()
+
+
+def test_older_database_gets_price_version_column_without_data_changes(tmp_path, monkeypatch):
+    old = tmp_path / "old.db"
+    monkeypatch.setenv("YANTGUARD_DB", str(old))
+    with closing(sqlite3.connect(old)) as conn:
+        conn.execute("""CREATE TABLE requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            user_name TEXT, provider TEXT, model TEXT, prompt_tokens INTEGER,
+            completion_tokens INTEGER, total_tokens INTEGER, cost_usd REAL,
+            status_code INTEGER NOT NULL, success INTEGER NOT NULL, latency_ms INTEGER, error TEXT)""")
+        conn.execute("""INSERT INTO requests (created_at, provider, model, prompt_tokens, completion_tokens,
+                        total_tokens, cost_usd, status_code, success)
+                        VALUES ('2026-01-01T00:00:00.000Z', 'groq', 'm', 0, 0, 0, 0.5, 200, 1)""")
+        conn.commit()
+
+    (row,) = rows()
+    assert row["price_version_id"] is None
+    assert (row["created_at"], row["provider"], row["model"], row["cost_usd"]) == (
+        "2026-01-01T00:00:00.000Z", "groq", "m", 0.5)
+    assert (row["prompt_tokens"], row["completion_tokens"], row["total_tokens"]) == (0, 0, 0)

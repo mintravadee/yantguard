@@ -20,9 +20,9 @@ from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
-from app.governance.budgets import budget_status
+from app.governance.budgets import budget_status, has_budget
 from app.governance.db import init_db, log_request
-from app.governance.pricing import calculate_cost
+from app.governance.pricing import has_price, quote_cost
 from app.governance.security import filter_enabled, scan_prompt, write_audit
 from app.governance.users import authenticate, is_provider_allowed, known_providers
 
@@ -33,6 +33,16 @@ GATEWAY_PATH = "/api/gateway/request"
 
 def key_required() -> bool:
     return os.getenv("YANTGUARD_REQUIRE_KEY", "true").strip().lower() not in ("0", "false", "no")
+
+
+def _configured_model(provider):
+    """The model this provider will use, or None if it is not set up (the route then answers 503)."""
+    from app.governance import providers  # imported here, like users.known_providers()
+
+    for entry in providers.list_providers():
+        if entry["name"] == provider:
+            return (entry["model"] or "") if entry["configured"] else None
+    return None
 
 
 class RequestLogMiddleware(BaseHTTPMiddleware):
@@ -80,11 +90,24 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
                     )
 
             # Step 6: monthly budget. A budget problem must never crash the gateway.
+            # If the check fails, a department with a budget is refused (fail closed, SPEC PR-14);
+            # a department without a budget is unaffected. If even that is unknown, refuse.
             try:
                 budget = budget_status(who["department"])
             except Exception as exc:
                 logger.warning("Budget check failed (%s)", type(exc).__name__)
                 budget = None
+                try:
+                    limited = has_budget(who["department"])
+                except Exception as exc2:
+                    logger.warning("Budget lookup failed (%s)", type(exc2).__name__)
+                    limited = True
+                if limited:
+                    self._safe_log(provider, user_name, 503, b"", started, "Budget check error")
+                    return JSONResponse(
+                        status_code=503,
+                        content={"detail": "The monthly budget could not be checked. Request not sent. Try again."},
+                    )
             if budget and budget["state"] == "exceeded":
                 self._safe_log(
                     provider, user_name, 429, b"", started,
@@ -96,6 +119,25 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
                 )
             if budget and budget["state"] == "warning":
                 warning = f"{budget['percent']}% of the monthly budget is used"
+
+        # Step 5: deny by default. A model with no price is never sent (SPEC PR-14, decision 4.1 #8),
+        # with or without API keys. A provider that is not set up is left to the route (503).
+        if isinstance(provider, str) and provider.lower() in known_providers():
+            try:
+                model = _configured_model(provider.lower())
+                priced = model is None or has_price(provider.lower(), model)
+            except Exception as exc:  # fail closed: never send a request whose price cannot be checked
+                logger.warning("Price check failed (%s)", type(exc).__name__)
+                self._safe_log(provider, user_name, 503, b"", started, "Price check error")
+                return JSONResponse(status_code=503, content={"detail": "The price could not be checked. Request not sent. Try again."})
+            if not priced:
+                self._safe_log(provider, user_name, 403, b"", started,
+                               f"No price set for '{provider.lower()}' model '{model}'")
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": f"No price is set for model '{model}' of '{provider.lower()}'. "
+                                       "Ask an admin to set its price (0 for a free local model)."},
+                )
 
         # Step 7: security filter (runs even when API keys are switched off).
         prompt = payload.get("prompt") if isinstance(payload, dict) else None
@@ -176,7 +218,7 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
             error = detail if isinstance(detail, str) else "request failed"
 
         model = data.get("model") if ok else None
-        cost = calculate_cost(model, usage.get("prompt_tokens"), usage.get("completion_tokens"),
+        cost, price_version_id = quote_cost(model, usage.get("prompt_tokens"), usage.get("completion_tokens"),
                               provider=data.get("provider", provider))
 
         init_db()
@@ -188,6 +230,7 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
             completion_tokens=usage.get("completion_tokens"),
             total_tokens=usage.get("total_tokens"),
             cost_usd=cost,
+            price_version_id=price_version_id,
             status_code=status_code,
             success=ok,
             latency_ms=latency_ms,

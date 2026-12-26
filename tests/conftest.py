@@ -32,6 +32,28 @@ def env_keys_allowed_in_tests(monkeypatch):
     monkeypatch.setenv("YANTGUARD_ALLOW_ENV_KEYS", "true")
 
 
+@pytest.fixture(autouse=True)
+def provider_env_reset():
+    """providers.apply_to_environment() writes keys and models straight into os.environ.
+    Put them back after every test, so one test's provider set-up never leaks into the next.
+    Models from a developer's .env are cleared too: tests use the code defaults, as in CI."""
+    import os
+
+    from app.governance import providers
+
+    names = ("GEMINI_API_KEY", "GROQ_API_KEY", "GEMINI_MODEL", "GROQ_MODEL")
+    before = {name: os.environ.get(name) for name in names}
+    for name in ("GEMINI_MODEL", "GROQ_MODEL"):
+        os.environ.pop(name, None)
+    yield
+    for name, value in before.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+    providers._set_by_us.clear()
+
+
 @pytest.fixture
 def fake(clean):
     Fake.status, Fake.code, Fake.list_status, Fake.seen, Fake.seen_get = 200, None, 200, [], []

@@ -24,7 +24,7 @@ def setup(monkeypatch):
                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
 
     monkeypatch.setattr(groq_client, "generate", generate)
-    providers.save_provider("groq", model="m", api_key="gsk_secret_key_1111")
+    providers.save_provider("groq", model="m", api_key="gsk_secret_key_1111", price_in=1, price_out=2)  # deny by default: the model needs a price
     users.create_department("Engineering")
     users.grant_provider("Engineering", "groq")
 
