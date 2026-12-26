@@ -1,323 +1,506 @@
 import csv
-import sys
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 
-# Add the project folder to the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import generate_data
 import validate_data
 
 
-class TestDataValidation(unittest.TestCase):
+class ValidationTests(unittest.TestCase):
 
-    def write_test_csv(self, path, records):
-        """Write records to a temporary CSV."""
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.folder = Path(self.temp_dir.name)
 
-        with path.open("w", newline="", encoding="utf-8") as csv_file:
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def valid_record(self, request_id="req_test_001"):
+        return {
+            "request_id": request_id,
+            "timestamp": "2026-12-24T10:30:00Z",
+            "user_name": "synthetic_user_001",
+            "department_id": "dept_001",
+            "provider_id": "provider_001",
+            "model_name": "model-alpha",
+            "input_tokens": "100",
+            "output_tokens": "50",
+            "total_tokens": "150",
+            "cost_usd": "0.00060000",
+            "status_code": "200",
+            "success": "1",
+            "latency_ms": "240",
+            "error": "",
+        }
+
+    def write_csv(self, path, rows):
+        with path.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(
-                csv_file,
-                fieldnames=generate_data.FIELDS,
+                handle,
+                fieldnames=validate_data.FIELDS,
             )
             writer.writeheader()
-            writer.writerows(records)
+            writer.writerows(rows)
 
-    def test_valid_dataset_passes(self):
-        """Valid records should pass validation."""
+        return path
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "valid.csv"
+    def test_generated_valid_dataset_passes(self):
+        valid_rows, _ = generate_data.generate_dataset(
+            100,
+            seed=42,
+        )
 
-            valid_rows, _ = generate_data.generate_dataset(100, seed=42)
-            self.write_test_csv(path, valid_rows)
+        path = self.write_csv(
+            self.folder / "valid.csv",
+            valid_rows,
+        )
 
-            result = validate_data.validate_file(
-                path,
-                expected_valid=True,
-            )
+        result = validate_data.validate_file(
+            path,
+            expected_valid=True,
+        )
 
-            self.assertEqual(result["status"], "passed")
-            self.assertEqual(result["rows_with_errors"], 0)
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["invalid_records"], 0)
 
     def test_invalid_dataset_is_detected(self):
-        """Deliberately invalid records should be detected."""
+        _, invalid_rows = generate_data.generate_dataset(
+            100,
+            seed=42,
+        )
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "invalid.csv"
+        path = self.write_csv(
+            self.folder / "invalid.csv",
+            invalid_rows,
+        )
 
-            _, invalid_rows = generate_data.generate_dataset(100, seed=42)
-            self.write_test_csv(path, invalid_rows)
+        result = validate_data.validate_file(
+            path,
+            expected_valid=False,
+        )
 
-            result = validate_data.validate_file(
-                path,
-                expected_valid=False,
-            )
-
-            self.assertEqual(result["status"], "passed")
-            self.assertGreater(result["rows_with_errors"], 0)
+        self.assertEqual(result["status"], "passed")
+        self.assertGreater(result["invalid_records"], 0)
 
     def test_duplicate_request_id_is_detected(self):
-        """Duplicate request IDs should be rejected."""
+        rows = [
+            self.valid_record("req_duplicate"),
+            self.valid_record("req_duplicate"),
+        ]
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "duplicate.csv"
+        path = self.write_csv(
+            self.folder / "duplicates.csv",
+            rows,
+        )
 
-            valid_rows, _ = generate_data.generate_dataset(10, seed=42)
+        result = validate_data.validate_file(
+            path,
+            expected_valid=False,
+        )
 
-            # Add a duplicate record.
-            test_rows = valid_rows + [valid_rows[0].copy()]
-            self.write_test_csv(path, test_rows)
+        self.assertEqual(result["invalid_records"], 2)
 
-            result = validate_data.validate_file(
-                path,
-                expected_valid=True,
+        self.assertTrue(
+            all(
+                "Duplicate request_id: req_duplicate." in item["errors"]
+                for item in result["record_errors"]
             )
+        )
 
-            self.assertEqual(result["status"], "failed")
-            self.assertIn(
-                "Duplicate request_id",
-                str(result["record_errors"]),
-            )
+    def test_duplicate_request_id_across_both_files_is_detected(self):
+        valid_path = self.write_csv(
+            self.folder / "valid.csv",
+            [self.valid_record("req_shared")],
+        )
+
+        invalid_row = self.valid_record("req_shared")
+        invalid_row["input_tokens"] = "-1"
+
+        invalid_path = self.write_csv(
+            self.folder / "invalid.csv",
+            [invalid_row],
+        )
+
+        report = validate_data.build_report(
+            valid_path,
+            invalid_path,
+        )
+
+        self.assertEqual(
+            report["summary"]["duplicate_request_ids_across_files"],
+            ["req_shared"],
+        )
+
+        valid_record = report["files"]["valid_dataset"]["record_results"][0]
+
+        invalid_record = report["files"]["invalid_test_dataset"]["record_results"][0]
+
+        self.assertIn(
+            "Duplicate request_id: req_shared.",
+            valid_record["errors"],
+        )
+
+        self.assertIn(
+            "Duplicate request_id: req_shared.",
+            invalid_record["errors"],
+        )
 
     def test_negative_tokens_are_rejected(self):
-        """Negative token counts should be rejected."""
+        row = self.valid_record()
+        row["input_tokens"] = "-10"
+        row["total_tokens"] = "40"
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "negative_tokens.csv"
+        path = self.write_csv(
+            self.folder / "negative.csv",
+            [row],
+        )
 
-            valid_rows, _ = generate_data.generate_dataset(10, seed=42)
-            record = valid_rows[0].copy()
+        result = validate_data.validate_file(
+            path,
+            expected_valid=False,
+        )
 
-            # Introduce a negative token count.
-            record["input_tokens"] = "-100"
-            self.write_test_csv(path, [record])
-
-            result = validate_data.validate_file(
-                path,
-                expected_valid=True,
+        self.assertTrue(
+            any(
+                "input_tokens cannot be negative." in error
+                for error in result["record_errors"][0]["errors"]
             )
+        )
 
-            self.assertEqual(result["status"], "failed")
-            self.assertIn(
-                "input_tokens cannot be negative",
-                str(result["record_errors"]),
-            )
+    def test_malformed_token_counts_are_rejected(self):
+        rows = [
+            self.valid_record("req_bad_text"),
+            self.valid_record("req_bad_decimal"),
+        ]
 
-    def test_zero_cost_is_accepted(self):
-        """A confirmed zero cost should be accepted."""
+        rows[0]["input_tokens"] = "abc"
+        rows[1]["output_tokens"] = "2.5"
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "zero_cost.csv"
+        path = self.write_csv(
+            self.folder / "malformed.csv",
+            rows,
+        )
 
-            valid_rows, _ = generate_data.generate_dataset(10, seed=42)
-            record = valid_rows[0].copy()
+        result = validate_data.validate_file(
+            path,
+            expected_valid=False,
+        )
 
-            record["cost_usd"] = "0.00000000"
-            self.write_test_csv(path, [record])
+        self.assertEqual(result["invalid_records"], 2)
 
-            result = validate_data.validate_file(
-                path,
-                expected_valid=True,
-            )
+        all_errors = [
+            error
+            for item in result["record_errors"]
+            for error in item["errors"]
+        ]
 
-            self.assertEqual(result["status"], "passed")
-            self.assertEqual(result["rows_with_errors"], 0)
+        self.assertEqual(
+            sum(
+                "must be an integer when present" in error
+                for error in all_errors
+            ),
+            2,
+        )
 
-    def test_unknown_cost_is_accepted(self):
-        """An empty cost should be treated as unknown."""
+    def test_missing_token_usage_is_warning_not_invalid(self):
+        row = self.valid_record()
+        row["input_tokens"] = ""
+        row["output_tokens"] = "50"
+        row["total_tokens"] = ""
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "unknown_cost.csv"
+        path = self.write_csv(
+            self.folder / "missing_tokens.csv",
+            [row],
+        )
 
-            valid_rows, _ = generate_data.generate_dataset(100, seed=42)
-            record = valid_rows[0].copy()
+        result = validate_data.validate_file(
+            path,
+            expected_valid=True,
+        )
 
-            # Empty cost represents an unknown value.
-            record["cost_usd"] = ""
-            self.write_test_csv(path, [record])
+        self.assertEqual(result["invalid_records"], 0)
+        self.assertEqual(result["warning_records"], 1)
 
-            result = validate_data.validate_file(
-                path,
-                expected_valid=True,
-            )
+        self.assertEqual(
+            result["record_results"][0]["classification"],
+            "warning",
+        )
 
-            self.assertEqual(result["status"], "passed")
-            self.assertEqual(result["rows_with_errors"], 0)
+    def test_missing_total_tokens_is_warning_not_invalid(self):
+        row = self.valid_record()
+        row["total_tokens"] = ""
 
-    def test_multiple_errors_in_one_record(self):
-        """Multiple errors in one record should be detected."""
+        path = self.write_csv(
+            self.folder / "missing_total.csv",
+            [row],
+        )
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "multiple_errors.csv"
+        result = validate_data.validate_file(
+            path,
+            expected_valid=True,
+        )
 
-            valid_rows, _ = generate_data.generate_dataset(10, seed=42)
-            record = valid_rows[0].copy()
+        self.assertEqual(result["invalid_records"], 0)
+        self.assertEqual(result["warning_records"], 1)
 
-            # Introduce two validation errors.
-            record["input_tokens"] = "-100"
-            record["provider_id"] = "provider_unknown"
+        self.assertEqual(
+            result["record_results"][0]["classification"],
+            "warning",
+        )
 
-            self.write_test_csv(path, [record])
+    def test_warning_valid_invalid_classification(self):
+        valid = self.valid_record("req_class_valid")
 
-            result = validate_data.validate_file(
-                path,
-                expected_valid=True,
-            )
+        warning = self.valid_record("req_class_warning")
+        warning["cost_usd"] = ""
 
-            self.assertEqual(result["status"], "failed")
-            self.assertEqual(result["rows_with_errors"], 1)
+        invalid = self.valid_record("req_class_invalid")
+        invalid["input_tokens"] = "-5"
 
-            errors = result["record_errors"][0]["errors"]
-            self.assertGreaterEqual(len(errors), 2)
+        path = self.write_csv(
+            self.folder / "classification.csv",
+            [valid, warning, invalid],
+        )
 
-    def test_report_contains_both_datasets(self):
-        """The report should contain both dataset results."""
+        result = validate_data.validate_file(
+            path,
+            expected_valid=False,
+        )
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            folder = Path(temp_dir)
+        classifications = [
+            item["classification"]
+            for item in result["record_results"]
+        ]
 
-            valid_rows, invalid_rows = generate_data.generate_dataset(
-                10,
-                seed=42,
-            )
-
-            valid_path = folder / "valid.csv"
-            invalid_path = folder / "invalid.csv"
-
-            self.write_test_csv(valid_path, valid_rows)
-            self.write_test_csv(invalid_path, invalid_rows)
-
-            report = validate_data.build_report(
-                valid_path,
-                invalid_path,
-            )
-
-            self.assertEqual(
-                report["summary"]["total_records_across_files"],
-                10,
-            )
-            self.assertIn("valid_dataset", report["files"])
-            self.assertIn("invalid_test_dataset", report["files"])
+        self.assertEqual(
+            classifications,
+            ["valid", "warning", "invalid"],
+        )
 
     def test_incorrect_total_tokens_are_rejected(self):
-        """An incorrect total token count should be rejected."""
+        row = self.valid_record()
+        row["total_tokens"] = "149"
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "incorrect_total.csv"
+        path = self.write_csv(
+            self.folder / "wrong_total.csv",
+            [row],
+        )
 
-            valid_rows, _ = generate_data.generate_dataset(100, seed=42)
+        result = validate_data.validate_file(
+            path,
+            expected_valid=False,
+        )
 
-            # Select a record with known token counts.
-            record = next(
-                row.copy()
-                for row in valid_rows
-                if row["input_tokens"] != ""
-                and row["output_tokens"] != ""
+        self.assertTrue(
+            any(
+                "total_tokens must equal" in error
+                for error in result["record_errors"][0]["errors"]
             )
+        )
 
-            # Make the total incorrect.
-            record["total_tokens"] = str(
-                int(record["input_tokens"])
-                + int(record["output_tokens"])
-                + 1
-            )
+    def test_invalid_cost_is_rejected(self):
+        rows = [
+            self.valid_record("req_negative_cost"),
+            self.valid_record("req_bad_cost"),
+        ]
 
-            self.write_test_csv(path, [record])
+        rows[0]["cost_usd"] = "-0.01"
+        rows[1]["cost_usd"] = "not-a-number"
 
-            result = validate_data.validate_file(
-                path,
-                expected_valid=True,
-            )
+        path = self.write_csv(
+            self.folder / "bad_costs.csv",
+            rows,
+        )
 
-            self.assertEqual(result["status"], "failed")
-            self.assertIn(
-                "total_tokens must equal",
-                str(result["record_errors"]),
-            )
+        result = validate_data.validate_file(
+            path,
+            expected_valid=False,
+        )
 
-    def test_extra_csv_value_is_rejected(self):
-        """A CSV row with extra values should be rejected."""
+        self.assertEqual(result["invalid_records"], 2)
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "extra_value.csv"
+    def test_unknown_cost_is_accepted(self):
+        row = self.valid_record()
+        row["cost_usd"] = ""
 
-            valid_rows, _ = generate_data.generate_dataset(10, seed=42)
-            record = valid_rows[0]
+        path = self.write_csv(
+            self.folder / "unknown_cost.csv",
+            [row],
+        )
 
-            # Add one unexpected CSV value.
-            with path.open("w", newline="", encoding="utf-8") as file:
-                writer = csv.writer(file)
-                writer.writerow(generate_data.FIELDS)
-                writer.writerow(
-                    [record[field] for field in generate_data.FIELDS]
-                    + ["unexpected_extra_value"]
-                )
+        result = validate_data.validate_file(
+            path,
+            expected_valid=True,
+        )
 
-            result = validate_data.validate_file(
-                path,
-                expected_valid=True,
-            )
+        self.assertEqual(result["invalid_records"], 0)
+        self.assertEqual(result["warning_records"], 1)
 
-            self.assertEqual(result["status"], "failed")
-            self.assertIn(
-                "CSV row contains extra values",
-                str(result["record_errors"]),
-            )
+    def test_zero_cost_is_accepted(self):
+        row = self.valid_record()
+        row["cost_usd"] = "0.00"
+
+        path = self.write_csv(
+            self.folder / "zero_cost.csv",
+            [row],
+        )
+
+        result = validate_data.validate_file(
+            path,
+            expected_valid=True,
+        )
+
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["invalid_records"], 0)
+        self.assertEqual(result["warning_records"], 0)
 
     def test_missing_csv_value_is_rejected(self):
-        """A CSV row with missing values should be rejected."""
+        path = self.folder / "short_row.csv"
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "missing_value.csv"
+        with path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(validate_data.FIELDS)
 
-            valid_rows, _ = generate_data.generate_dataset(10, seed=42)
-            record = valid_rows[0]
+            row = list(self.valid_record().values())
+            writer.writerow(row[:-1])
 
-            # Remove the final column value.
-            with path.open("w", newline="", encoding="utf-8") as file:
-                writer = csv.writer(file)
-                writer.writerow(generate_data.FIELDS)
-                writer.writerow(
-                    [record[field] for field in generate_data.FIELDS[:-1]]
-                )
+        result = validate_data.validate_file(
+            path,
+            expected_valid=False,
+        )
 
-            result = validate_data.validate_file(
-                path,
-                expected_valid=True,
+        self.assertEqual(result["invalid_records"], 1)
+
+        self.assertTrue(
+            any(
+                "fewer values than expected" in error
+                for error in result["record_errors"][0]["errors"]
+            )
+        )
+
+    def test_extra_csv_value_is_rejected(self):
+        path = self.folder / "extra_value.csv"
+
+        with path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(validate_data.FIELDS)
+
+            writer.writerow(
+                list(self.valid_record().values()) + ["unexpected"]
             )
 
-            self.assertEqual(result["status"], "failed")
-            self.assertIn(
-                "CSV row has fewer values",
-                str(result["record_errors"]),
+        result = validate_data.validate_file(
+            path,
+            expected_valid=False,
+        )
+
+        self.assertTrue(
+            any(
+                "extra values" in error
+                for error in result["record_errors"][0]["errors"]
             )
+        )
 
     def test_empty_dataset_is_rejected(self):
-        """An empty CSV dataset should not pass validation."""
+        path = self.folder / "empty.csv"
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "empty.csv"
+        with path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(validate_data.FIELDS)
 
-            # Create a CSV containing headers but no records.
-            self.write_test_csv(path, [])
+        result = validate_data.validate_file(
+            path,
+            expected_valid=True,
+        )
 
-            # Check the empty file as a valid dataset.
-            valid_result = validate_data.validate_file(
-                path,
-                expected_valid=True,
-            )
+        self.assertEqual(result["status"], "failed")
+        self.assertTrue(result["file_errors"])
 
-            # Check the same empty file as an invalid test dataset.
-            invalid_result = validate_data.validate_file(
-                path,
-                expected_valid=False,
-            )
+    def test_multiple_errors_in_one_record(self):
+        row = self.valid_record()
 
-            # Neither empty dataset should be accepted.
-            self.assertEqual(valid_result["status"], "failed")
-            self.assertEqual(invalid_result["status"], "failed")
+        row["request_id"] = ""
+        row["timestamp"] = "bad timestamp"
+        row["input_tokens"] = "-1"
+        row["cost_usd"] = "-2"
+
+        path = self.write_csv(
+            self.folder / "multiple_errors.csv",
+            [row],
+        )
+
+        result = validate_data.validate_file(
+            path,
+            expected_valid=False,
+        )
+
+        self.assertGreaterEqual(
+            len(result["record_errors"][0]["errors"]),
+            4,
+        )
+
+    def test_valid_dataset_passes(self):
+        path = self.write_csv(
+            self.folder / "valid.csv",
+            [self.valid_record()],
+        )
+
+        result = validate_data.validate_file(
+            path,
+            expected_valid=True,
+        )
+
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["valid_records"], 1)
+
+    def test_report_contains_both_datasets(self):
+        valid_path = self.write_csv(
+            self.folder / "valid.csv",
+            [self.valid_record("req_valid")],
+        )
+
+        invalid = self.valid_record("req_invalid")
+        invalid["input_tokens"] = "-3"
+
+        invalid_path = self.write_csv(
+            self.folder / "invalid.csv",
+            [invalid],
+        )
+
+        report = validate_data.build_report(
+            valid_path,
+            invalid_path,
+        )
+
+        self.assertIn("valid_dataset", report["files"])
+        self.assertIn("invalid_test_dataset", report["files"])
+        self.assertIn("warning_records", report["summary"])
+
+        self.assertEqual(
+            report["summary"]["total_records_across_files"],
+            2,
+        )
+
+    def test_original_dataset_is_not_modified(self):
+        path = self.write_csv(
+            self.folder / "original.csv",
+            [self.valid_record()],
+        )
+
+        before = path.read_bytes()
+
+        validate_data.validate_file(
+            path,
+            expected_valid=True,
+        )
+
+        after = path.read_bytes()
+
+        self.assertEqual(before, after)
 
 
 if __name__ == "__main__":
