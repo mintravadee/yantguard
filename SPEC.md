@@ -1,6 +1,6 @@
 # SPEC.md — YantGuard
 
-Status: DRAFT v0.2 — Last reviewed: 2026-12-20
+Status: DRAFT v0.2.1 — Last reviewed: 2026-12-27
 
 Requirements are owned by the Milestone Owner (Min), as defined in `AGENTS.md` section 1. Changes to this file follow `AGENTS.md` section 10.
 Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team decisions. AI agents must not decide them; they ask the user, and the team decides.
@@ -11,7 +11,7 @@ Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team
 - **Purpose:** YantGuard acts as a centralized gateway between an organization's users and external or local AI providers (such as Gemini, Groq, and OpenAI-compatible APIs). Administrators use the built-in dashboard to configure providers with encrypted API keys, assign department-level provider permissions and monthly budgets, and enforce prompt security rules that mask or block sensitive data. The gateway tracks token usage, latency, and estimated costs without storing raw prompt text, helping teams control AI spend and access.
 - **Users:**
   - **Admin:** Configures AI providers, pricing, departments, users, employee API keys, permissions, monthly budgets, and security filter rules; reviews usage/cost analytics and admin activity logs.
-  - **Employee / API Client:** Calls the AI gateway (`POST /api/gateway/request`) using an issued `X-API-Key`.
+  - **Employee / API Client:** Calls the AI gateway (`POST /api/gateway/request`) using an issued `X-API-Key`. Employees can also sign in to YantChat, the desktop chat app, with an email and password.
 - **Current platforms:** Windows and macOS (gateway and desktop app run from source on both; Windows standalone executable packaging is supported).
 
 ## 2. Scope
@@ -21,8 +21,10 @@ Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team
 - Multi-provider gateway routing (Gemini, Groq, OpenAI-compatible cloud APIs, and local Ollama/LM Studio servers)
 - Department-level provider permissions (default deny) and employee `X-API-Key` authentication
 - Monthly department budget enforcement and usage/cost dashboard analytics
-- Prompt security filtering (masking or blocking sensitive patterns)
+- Prompt security filtering (masking or blocking sensitive patterns), including custom rules set by an Admin
 - Encrypted provider key storage and admin audit logging
+- YantChat for employees, with saved chats that are stored encrypted and that only their owner can open in the app (the exception to the `AGENTS.md` section 6 rule on raw prompt text is awaiting a team decision)
+- Backup of the database and its key file from the dashboard
 
 **Planned, not started**
 - macOS standalone executable packaging
@@ -37,12 +39,12 @@ Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team
 
 | Requirement | Status | Notes |
 | --- | --- | --- |
-| Provider-specific model pricing | Partial | Dashboard prices are scoped per provider, but `data/prices.json` is global and built-in `PRICES` assumes only `gemini` and `groq`. |
-| Historical request cost preservation | Implemented | `requests.cost_usd` is stored at request time and never recalculated, but historical pricing rates and pricing version IDs are not preserved. |
-| Pricing version history and audit references | Missing | `providers` overwrites prices in place; `requests` has no `price_version_id` or source/status snapshot. |
-| Unknown pricing and invalid token usage handling | Missing | Unknown costs (`None`) and missing `usage` (defaulted to `0` by clients) can bypass budget limits; `None` sub-fields can raise `TypeError` in logging. |
-| Concurrent request budget protection | Missing | Pre-request `budget_status` check and post-request logging are non-atomic; concurrent requests can exceed remaining budget. |
-| Pre-request budget validation | Implemented | `RequestLogMiddleware` checks `budget_status` before calling the provider and returns HTTP `429` when exceeded. |
+| Provider-specific model pricing | Partial | Prices are versioned per provider and model. `data/prices.json` supports provider-scoped entries; older global entries are copied to each provider. Built-in `PRICES` cover only the `gemini` and `groq` provider IDs, and model-prefix matching is still used when there is no exact match. |
+| Historical request cost preservation | Implemented | `requests.cost_usd` is stored at request time and never recalculated. The rates behind it are kept in `model_pricing_versions`. |
+| Pricing version history and audit references | Partial | Price versions are immutable, and `requests.price_version_id` records the version used (`NULL` for unknown costs and older rows). One version covers both input and output prices, not one per token type. Stored sources (`manual`, `prices_json`, `migration`, `fallback`) do not yet match the status values in section 3.3. |
+| Unknown pricing and invalid token usage handling | Partial | A model with no price is blocked with HTTP `403` before the provider is called. Missing `usage` is still recorded as `0` by the provider clients instead of unknown. |
+| Concurrent request budget protection | Best effort (accepted for v1) | The budget check and the request log are not atomic, so requests already in flight can exceed the limit (section 4.1 #9). |
+| Pre-request budget validation | Implemented | `RequestLogMiddleware` checks `budget_status` before calling the provider. It returns HTTP `429` when the budget is used up, and HTTP `503` when the check fails for a department with a budget. |
 
 > [!NOTE]
 > The requirements below describe the **target** system. Current shipped code still uses model-prefix matching and `float` / SQLite `REAL` for `cost_usd` until migrated.
@@ -131,11 +133,11 @@ Rules:
 
 **PR-14 Budget governance & concurrency.**
 - Preserve existing pre-request budget validation and HTTP `429` blocking when `spent >= limit`.
-- **Unknown pricing / missing usage bypass risk:** Currently `COALESCE(SUM(cost_usd), 0)` treats unknown costs as `$0`.
+- **Unknown pricing / missing usage bypass risk:** Models with no price are blocked before the request is sent. Missing `usage` is still counted as 0 tokens, so that request adds `$0` to the budget until PR-02 is implemented.
   - **Unknown pricing enforcement policy (decided, section 4.1 #8):** block requests to any model that has no price, in every department. An unknown cost is never counted as free ($0). *Trade-off:* a new model is blocked until an Admin sets its price.
 - **Concurrent request risk:** Non-atomic check-then-act allows parallel requests to exceed remaining budget.
   - **Concurrent budget enforcement strategy (decided, section 4.1 #9):** best-effort post-request accounting in v1 (no lock). Spending may exceed the limit by at most the cost of requests already in flight; the next request after `spent >= limit` is blocked. Reservation is revisited after v1.
-- **Validation failure risk:** Currently `budget_status()` exceptions fail open (`budget = None`).
+- **Validation failure risk:** A `budget_status()` error must not let a request bypass the budget. The policy below is implemented; if the system cannot tell whether a department has a budget, the request is also refused.
   - **Budget validation failure policy (decided, section 4.1 #10):** fail closed (HTTP `503`) for departments with an active budget when the budget check errors. Departments without a budget are unaffected. *Trade-off:* brief outage if SQLite is locked or corrupted.
 - Acceptance: a request to a model with no price is blocked and never logged as $0 cost.
 - Acceptance: once `spent >= limit`, the next request is blocked with HTTP `429`.
@@ -201,3 +203,4 @@ Proposals only. Nothing here is decided until the team marks it "Decided" and up
 | 2026-12-15 | Initial draft with overview and scope filled in | PM / Antigravity |
 | 2026-12-16 | v0.2: added current implementation status, versioning/audit links, token normalization, and budget/concurrency PM decisions | PM / Antigravity |
 | 2026-12-20 | v0.2 update: align ownership and edit policy with `AGENTS.md` v0.4 (team decides; no per-agent roles); add v1 decision table (section 4.1); decided #1, #4, #6, #7, #8, #9, #10 and updated PR-02, PR-08, PR-13, PR-14, section 3.5 | Min |
+| 2026-12-27 | v0.2.1: updated the implementation status (section 3.0), PR-14 risk notes, and the overview and scope to match version 0.4.0; no requirement or decision changed | Min |
