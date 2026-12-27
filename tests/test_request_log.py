@@ -82,3 +82,33 @@ def test_older_database_gets_price_version_column_without_data_changes(tmp_path,
     assert (row["created_at"], row["provider"], row["model"], row["cost_usd"]) == (
         "2026-01-01T00:00:00.000Z", "groq", "m", 0.5)
     assert (row["prompt_tokens"], row["completion_tokens"], row["total_tokens"]) == (0, 0, 0)
+
+
+def test_partial_usage_preserves_output_and_known_zero(monkeypatch):
+    from app.governance import pricing_versions, users
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-only")
+    monkeypatch.setenv("GROQ_MODEL", "test-model")
+    pricing_versions.create_version("groq", "test-model", "1", "2", effective_from=pricing_versions.now())
+    users.create_department("Support")
+    users.create_user("tester", "Support")
+    users.grant_provider("Support", "groq")
+    headers = {"X-API-Key": users.create_api_key("tester")}
+    monkeypatch.setenv("YANTGUARD_REQUIRE_KEY", "true")
+    counts = iter([None, -1, 0, 8])
+
+    async def generate(prompt):
+        return {"provider": "groq", "model": "test-model", "answer": "hi",
+                "usage": {"prompt_tokens": next(counts), "completion_tokens": 12}}
+
+    monkeypatch.setattr(groq_client, "generate", generate)
+    for _ in range(4):
+        assert client.post(URL, headers=headers, json={"provider": "groq", "prompt": "hi"}).status_code == 200
+    assert [(r["prompt_tokens"], r["completion_tokens"], r["total_tokens"], r["cost_usd"])
+            for r in rows()] == [(None, 12, None, None), (None, 12, None, None),
+                                 (0, 12, None, 0.000024), (8, 12, None, 0.000032)]
+    history = client.get("/app/api/usage", headers=headers)
+    assert history.status_code == 200
+    recent = history.json()["recent"]
+    assert [(r["prompt_tokens"], r["completion_tokens"], r["cost_usd"]) for r in recent] == [
+        (8, 12, 0.000032), (0, 12, 0.000024), (None, 12, None), (None, 12, None)]

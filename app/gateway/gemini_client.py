@@ -7,6 +7,7 @@ from google import genai
 from google.genai import types
 
 from app.gateway import retry
+from app.gateway.usage import normalize_usage
 
 MAX_OUTPUT_TOKENS = 1024
 
@@ -119,14 +120,14 @@ async def _generate(async_client, model, prompt, deadline, timeout_seconds):
     if not isinstance(answer, str) or not answer:
         raise ValueError(f"Gemini returned no text ({_empty_answer_reason(response)})")
 
-    usage = response.usage_metadata
+    usage = getattr(response, "usage_metadata", None)
     return {
         "provider": "gemini",
         "model": model,
         "answer": answer,
-        "usage": {
-            "prompt_tokens": usage.prompt_token_count if usage else 0,
-            "completion_tokens": usage.candidates_token_count if usage else 0,
-            "total_tokens": usage.total_token_count if usage else 0,
-        },
+        "usage": normalize_usage(
+            getattr(usage, "prompt_token_count", None),
+            getattr(usage, "candidates_token_count", None),
+            getattr(usage, "total_token_count", None),
+        ),
     }

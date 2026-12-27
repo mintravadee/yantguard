@@ -104,7 +104,7 @@ def test_adapter_builds_the_request_and_reads_the_answer():
     assert seen["url"] == "https://api.example.com/v1/chat/completions" and seen["auth"] == "Bearer k"
     assert seen["body"] == {"model": "m1", "messages": [{"role": "user", "content": "hello"}]}
     assert out == {"provider": "acme", "model": "m1", "answer": "hi",
-                   "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7}}
+                   "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": None}}
 
 
 @pytest.mark.parametrize("pasted, base", [
