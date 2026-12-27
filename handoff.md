@@ -1,71 +1,80 @@
 # YantGuard handoff
 
-December 20, 2026 · Branch `min`
+December 27, 2026 · `dev` at `203b9c3` (version 0.4.0)
 
-The latest commit is `38d32ce`, which added `AGENTS.md` v0.3 section 11 (working
-efficiently / token budget). The working tree has one uncommitted change: a
-trailing `#` added to `.gitignore`. Confirm whether to keep or revert it.
+All pull requests are merged. The items below are what is left to review, decide, test, or build.
 
-## Recent changes since the last handoff (`4f8d00b`)
+## Do first
 
-- `9d38f63` added versioned pricing storage and a reversible migration (`app/governance/pricing_versions.py`, `pricing_migration.py`, `pricing_defaults.py`).
-- `8085c8d` integrated versioned prices and scoped `data/prices.json` imports (`pricing_imports.py`, `docs/PRICING_VERSIONS.md`, `tests/test_pricing_versions.py`).
-- `3cfdafd` fixed ruff rules E702 and I001.
-- `2a4cac7` moved shared provider fixtures to `tests/conftest.py` and `tests/provider_helpers.py`, and added a pytest `pythonpath` in `pyproject.toml`.
-- `0fed017` corrected `README.md`.
-- `38d32ce` updated `AGENTS.md` to v0.3 (new section 11; sections 12-15 renumbered).
+1. **Gemini introductory prices end on December 31, 2026.** `app/governance/pricing_defaults.py` says `gemini-3.6-flash` and `gemini-3.7-flash` then change from 0.75 / 3.75 to 1.50 / 7.50 USD per million tokens. The new price for `gemini-3.8-flash` is not recorded. No price change is scheduled in the code, so costs and budgets will be too low from January 1 unless an admin updates the prices. Check Google's pricing page first.
+2. **Record the missing reviews.** #48, #50, and #51 were merged with no review recorded on GitHub. `AGENTS.md` section 5 requires approval from the other member.
+3. **Run the Windows checks below** before `dev` goes to `main`.
+4. **Decide the saved-chat rule** (see "Decisions needed").
 
-Earlier: `53f5d9f` (provider timeouts and retries, #9, #10, #11) and `6408e7b`
-(invalid provider logging, #5 and #6).
+## Merged since the last handoff
 
-## What works
-
-| Issue | Result |
+| PR | Result |
 | --- | --- |
-| #5 and #6 | Invalid provider types return HTTP 422 and create one log entry with the provider stored as `NULL`. |
-| #7 | Rechecked December 20, 2026: eight checks (array, object, number, and `null` in `provider` and `prompt`) each returned 422 and were logged once. Committed tests cover only the `provider` side (`test_invalid_provider_type_is_logged`); add a regression test for `prompt`. GitHub issue status not checked. |
-| #9 | Discovery at a changed URL skips the saved key. Saving a changed remote URL requires a key. Saving a changed local URL with a blank key clears the stored key. |
-| #10 | Prices are versioned per provider and model. Legacy global `prices.json` entries are copied to each provider as separate versions, so lookups never use a global rate. |
-| #11 | Gemini uses the new key and model on the next request after saving in the Dashboard. The old SDK client closes after its active requests finish. |
+| #48 | Models with no price are blocked. Budget checks fail closed. Requests store the price version they used. Budget limits are compared without float drift. |
+| #49 | Fixed the import order that made lint fail on `dev`. |
+| #50 | `AGENTS.md` v0.4.1.2: only humans are listed as commit authors. |
+| #51 | Combined Jin's 0.4.0 work (#45) with `dev`: new dashboard, YantChat saved chats, custom filter rules, Settings, and backup. |
 
-Gemini, Groq, and OpenAI-compatible requests share a 45-second deadline, a
-20-second default per attempt, and at most one retry for selected temporary failures.
+#51 resolved conflicts in `app/dashboard/static/dashboard.js`, `app/governance/providers.py`, and `tests/test_providers.py`.
 
-## Open pricing work
+## Decisions needed (Min and Jin)
 
-1. **Confirm Dashboard rates beat `prices.json` for the same model.** The old global-override problem is likely fixed by `8085c8d`. No test yet sets two different Dashboard rates plus a third rate in the file and asserts the Dashboard rate wins. Add that test or close the item.
-2. **Default prices for extra Gemini and Groq accounts.** Still open. `pricing_migration.py` seeds defaults only for the `gemini` and `groq` IDs, so accounts such as `gemini-2` and `groq-2` have no built-in rate. Identify the provider type from its known destination, keep it in sync when the URL changes, and leave the price unknown when nothing applies.
-3. **Decide how `prices.json` fits the `SPEC.md` priority** (Admin override → approved reference snapshot → built-in fallback → unknown). The file's entries are stored with source `prices_json`, which is not a `SPEC.md` status. Decide its mapping before further pricing work.
-4. `requests.pricing_version_id` is not stored yet (`SPEC.md` PR-03).
+- **Saved chats.** `AGENTS.md` section 6 says never to store raw prompt text. YantChat saves titles, questions, and answers encrypted, and only the owner can open them. Agree on an exception or change the feature. Points to settle:
+  - The saved text is the original, before the security filter masks it.
+  - Masking before storage and deletion after 30 days without activity were proposed but are not built.
+  - A backup folder can hold both the database and `secret.key`. Anyone with that folder can read the chats.
+- **`SPEC.md` section 4.1:** #2 (reference price sync), #3 (subscription and quota tracking), and #5 (roles that may edit prices) are still pending.
+- **`prices.json` priority.** Its prices are stored with the source `prices_json`, which `SPEC.md` section 3.3 does not list. A changed file also replaces a price set in the dashboard, while PR-04 says the admin price wins.
 
-## Specification follow-up
+## Open work
 
-`SPEC.md` is draft v0.2.
+| Issue | What is left |
+| --- | --- |
+| #16 | When a provider returns no token usage, it is recorded as 0 instead of unknown. Costs are stored as `REAL`. |
+| #17 | The code and tests for blocking unknown prices, storing price versions, and preserving past costs are merged. Check each acceptance criterion, then close or update the issue. |
+| #18 | Reference price sync and its approval page |
+| #41 | Free-tier and billing modes |
+| #46 | Record the department with each request |
+| #47 | Check outbound filtering against the acceptance criteria and complete the admin audit trail |
+| #13, #37, #38, #39 | macOS packaging, installer, shared projects, name and place detection |
 
-- PM decisions remain for cached/reasoning tokens, rounding, currency, subscription/quota tracking, sync scheduling, and budget enforcement.
-- Define approval and rejection behavior for all synchronized price changes, including removed prices and changes from a zero rate.
-- Clarify the budget guarantee. A per-department lock alone cannot prevent a single request from costing more than the remaining budget.
-- Align the specification's local-provider wording with the model-neutral wording approved in `README.md`.
-- Section 3.0 has two rows that disagree about pricing version history ("Historical request cost preservation" vs "Pricing version history and request references"). Reconcile them.
+Not tracked in an issue of their own:
+
+- Extra Gemini and Groq accounts, such as `gemini-2`, get no built-in price. Their requests are now blocked until an admin sets one.
+- The dashboard and YantChat label costs as list prices. `SPEC.md` PR-09 asks for "estimated".
+- There is no regression test that a `prompt` of the wrong type returns 422 and is logged once (#7). Only `provider` is covered.
+
+## Windows checks for Jin
+
+CI passed on Windows for #48, #50, and #51. It does not cover the built apps. Record the commit, commands, and results on the pull request.
+
+| Check | Steps | Expected |
+| --- | --- | --- |
+| Desktop build (#51) | Run `.\scripts\build_desktop.bat`. Open `YantGuard.exe`, then `YantChat.exe`, in `.\dist\YantGuard\`. | Both windows open. |
+| Backup (#51) | Make a backup in Settings. | A dated folder in `backups` has `yantguard.db` and `secret.key`. There is no key file if `YANTGUARD_SECRET_KEY` is set. |
+| Saved chats (#51) | Save, rename, and delete a chat. Restart YantChat and open a saved one. | Changes are kept after the restart. |
+| Provider edit (#51) | Change the model or key of a second account for the same provider. | The label and provider type stay the same. The old test result is cleared. |
+| Old database (#48) | Start the app with a copy of an older database. | The app starts and the old requests are still listed. |
+| Model with no price (#48) | Send a request to a model with no price. | HTTP 403. Nothing is sent to the provider. |
 
 ## Verification
 
-- December 19, 2026 on `min` at `38d32ce`: `.venv/bin/python -m ruff check . --output-format concise` reported **no findings**.
-- Full `pytest -q` in a restricted sandbox: 244 passed, 22 failed. The failures were all in `tests/test_desktop.py`, `tests/test_model_list.py` and `tests/test_providers.py`. They use a fake server on `127.0.0.1` and logged `ConnectError`. Rerunning those three files outside the sandbox passed **84 of 84**. The full suite was not run in one pass outside the sandbox.
-- December 20, 2026: `pytest tests/test_gateway.py -k "invalid_provider or missing_fields"` passed 13 tests, and an ad hoc script confirmed the eight #7 checks.
-- Live provider calls were not repeated for this update. Earlier live requests returned HTTP 200 for Gemini `gemini-3.5-flash-lite` and Groq `openai/gpt-oss-20b`.
+December 27, 2026, on macOS, with the code at `203b9c3`:
 
-Run the full suite from the repository root on macOS.
+- `.venv/bin/python -m pytest -q`: 475 passed.
+- `.venv/bin/python -m ruff check .`: all checks passed.
+- Not run: live provider calls and the desktop build.
 
-```bash
-.venv/bin/python -m pytest -q
-```
+## Branches
 
-Run just the tests for #9, #10, and #11.
+`min` and `jin` have no commits that `dev` does not have, but both are behind it. Update each one before starting new work:
 
 ```bash
-.venv/bin/python -m pytest -v \
-  tests/test_providers.py::test_saved_key_stays_at_original_destination \
-  tests/test_providers.py::test_prices_are_provider_specific \
-  tests/test_gemini_client.py::test_dashboard_rotates_gemini_without_restart
+git fetch origin
+git merge --ff-only origin/dev
 ```
