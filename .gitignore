@@ -38,5 +38,5 @@ build/
 .ruff_cache/
 
 # local workspace
-.claude/settings.local.json
+.claude/
 .codex/
