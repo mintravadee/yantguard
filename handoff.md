@@ -6,10 +6,9 @@ All pull requests are merged. The items below are what is left to review, decide
 
 ## Do first
 
-1. **Gemini introductory prices end on December 31, 2026.** `app/governance/pricing_defaults.py` says `gemini-3.6-flash` and `gemini-3.7-flash` then change from 0.75 / 3.75 to 1.50 / 7.50 USD per million tokens. The new price for `gemini-3.8-flash` is not recorded. No price change is scheduled in the code, so costs and budgets will be too low from January 1 unless an admin updates the prices. Check Google's pricing page first.
-2. **Record the missing reviews.** #48, #50, and #51 were merged with no review recorded on GitHub. `AGENTS.md` section 5 requires approval from the other member.
-3. **Run the Windows checks below** before `dev` goes to `main`.
-4. **Decide the saved-chat rule** (see "Decisions needed").
+1. **Record the missing reviews.** #48, #50, and #51 were merged with no review recorded on GitHub. `AGENTS.md` section 5 requires approval from the other member.
+2. **Run the Windows checks below** before `dev` goes to `main`.
+3. **Decide the saved-chat rule** (see "Decisions needed").
 
 ## Merged since the last handoff
 
@@ -28,6 +27,7 @@ All pull requests are merged. The items below are what is left to review, decide
   - The saved text is the original, before the security filter masks it.
   - Masking before storage and deletion after 30 days without activity were proposed but are not built.
   - A backup folder can hold both the database and `secret.key`. Anyone with that folder can read the chats.
+- **Gemini prices: deferred.** Discuss at the end of January 2027. There are no real users yet, so the prices stay as they are for now. The code notes that introductory prices end on December 31, 2026, so costs may be shown too low after that. Discuss sooner if real users start earlier.
 - **`SPEC.md` section 4.1:** #2 (reference price sync), #3 (subscription and quota tracking), and #5 (roles that may edit prices) are still pending.
 - **`prices.json` priority.** Its prices are stored with the source `prices_json`, which `SPEC.md` section 3.3 does not list. A changed file also replaces a price set in the dashboard, while PR-04 says the admin price wins.
 
