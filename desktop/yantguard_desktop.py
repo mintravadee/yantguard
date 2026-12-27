@@ -30,7 +30,7 @@ from app.paths import app_home, data_dir, is_frozen  # noqa: E402
 TITLE = "Yant Guard"          # the admin app; user mode switches this to CHAT_TITLE
 CHAT_TITLE = "YantChat"       # the employees' app
 # The server's user page (/app) answers only requests that carry this word in the User-Agent.
-USER_AGENT = "YantGuardDesktop/0.3.0"
+USER_AGENT = "YantGuardDesktop/0.4.0"
 
 
 def setup_logging() -> Path:

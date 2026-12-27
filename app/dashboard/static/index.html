@@ -7,157 +7,205 @@
 <link rel="stylesheet" href="/dashboard/static/dashboard.css">
 </head>
 <body>
-<header class="top">
-  <h1>🛡️ Yant Guard</h1>
-  <div class="controls">
-    <a href="/app" target="_blank" rel="noopener">User page</a>
-    <label>Period
-      <select id="days">
-        <option value="7">Last 7 days</option>
-        <option value="30" selected>Last 30 days</option>
-        <option value="90">Last 90 days</option>
-        <option value="365">Last 365 days</option>
-      </select>
-    </label>
-    <label class="check"><input type="checkbox" id="auto"> Auto-refresh</label>
-    <button id="refresh" type="button">Refresh</button>
-    <span id="updated" class="muted"></span>
-    <span class="who">👤 <span id="admin-name"></span></span>
-    <button id="open-password" type="button">Change password</button>
-    <button id="logout" type="button">Sign out</button>
+<div class="shell">
+<aside class="side" id="side">
+  <div class="brand"><span data-icon="shield"></span> Yant Guard</div>
+  <nav class="nav" aria-label="Dashboard pages">
+    <p class="nav-group">Monitor</p>
+    <button type="button" data-tab="overview" aria-current="page"><span data-icon="overview"></span> Overview</button>
+    <button type="button" data-tab="usage"><span data-icon="usage"></span> Usage</button>
+    <button type="button" data-tab="security"><span data-icon="security"></span> Security</button>
+    <button type="button" data-tab="log"><span data-icon="log"></span> Request log</button>
+    <p class="nav-group">Manage</p>
+    <button type="button" data-tab="people"><span data-icon="people"></span> People <span id="badge-people" class="badge" hidden></span></button>
+    <button type="button" data-tab="providers"><span data-icon="providers"></span> Providers <span id="badge-providers" class="badge" hidden></span></button>
+    <button type="button" data-tab="settings"><span data-icon="settings"></span> Settings</button>
+  </nav>
+  <div class="account" id="account">
+    <div id="account-menu" class="account-menu" hidden>
+      <a href="/app" target="_blank" rel="noopener"><span data-icon="chat"></span> Open YantChat <span class="to-end" data-icon="external"></span></a>
+      <button id="theme-toggle" type="button" role="switch" aria-checked="false"><span data-icon="moon"></span> Dark mode <span class="switch to-end"></span></button>
+      <button id="open-password" type="button"><span data-icon="key"></span> Change password</button>
+      <hr>
+      <button id="logout" type="button"><span data-icon="leave"></span> Sign out</button>
+    </div>
+    <button id="account-button" type="button" aria-expanded="false" aria-controls="account-menu">
+      <span id="admin-initial" class="initial" aria-hidden="true"></span>
+      <span class="account-name"><strong id="admin-name"></strong><small>Admin</small></span>
+      <span class="to-end" data-icon="up"></span>
+    </button>
   </div>
-</header>
+</aside>
+
+<div class="content">
+  <header class="top">
+    <h1 id="page-title">Overview</h1>
+    <div class="controls" id="period-controls">
+      <span id="top-period"></span>
+      <label class="check"><input type="checkbox" id="auto"> Auto-refresh</label>
+      <button id="refresh" type="button">Refresh</button>
+      <span id="updated" class="muted"></span>
+    </div>
+  </header>
 
 <main>
   <p id="error" class="error" hidden></p>
-  <p class="muted note">Costs are equivalent list prices (the free tier itself costs $0).</p>
-
-  <section id="kpis" class="kpis" aria-label="Headline numbers"></section>
-
-  <section>
-    <h2>Monthly budgets</h2>
-    <p class="muted note">Counts this calendar month (UTC), whatever period is selected above.</p>
-    <div id="budgets"></div>
-  </section>
-
-  <nav class="tabs" role="tablist">
-    <button role="tab" data-tab="overview" aria-selected="true" type="button">Overview</button>
-    <button role="tab" data-tab="people" aria-selected="false" type="button">Departments &amp; users</button>
-    <button role="tab" data-tab="security" aria-selected="false" type="button">Security</button>
-    <button role="tab" data-tab="log" aria-selected="false" type="button">Request log</button>
-    <button role="tab" data-tab="manage" aria-selected="false" type="button">Manage</button>
-  </nav>
-
+  <div id="manage-msg" class="msg toast" role="status" aria-live="polite" title="Click to dismiss" hidden></div>
   <section id="tab-overview" class="tab">
-    <h3>Cost per day, by department</h3>
-    <div id="chart-cost" class="chart"></div>
-    <div id="legend-cost" class="legend"></div>
-    <h3>Requests per day</h3>
-    <div id="chart-requests" class="chart"></div>
-    <div class="two">
-      <div><h3>Outcomes</h3><div id="t-outcomes"></div></div>
-      <div><h3>Models used (successful requests)</h3><div id="t-models"></div></div>
-    </div>
+    <div id="setup" class="setup" hidden></div>
+    <section id="todo" class="card attention" aria-label="Needs attention" hidden></section>
+    <section id="tiles" class="tiles" aria-label="At a glance"></section>
+
+    <section class="card">
+      <div class="card-head">
+        <div class="seg" role="group" aria-label="What the chart shows">
+          <button id="show-cost" type="button" aria-pressed="true">Cost</button>
+          <button id="show-requests" type="button" aria-pressed="false">Requests</button>
+        </div>
+        <button type="button" class="hint" data-hint="Per day (UTC). Costs are equivalent list prices; the free tier itself costs $0." aria-label="Help: chart">?</button>
+        <div id="chart-period" class="controls">
+          <label id="period">Period
+            <select id="days">
+              <option value="7">Last 7 days</option>
+              <option value="30" selected>Last 30 days</option>
+              <option value="90">Last 90 days</option>
+              <option value="365">Last 365 days</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div id="chart-cost" class="chart"></div>
+      <div id="legend-cost" class="legend"></div>
+      <div id="chart-requests" class="chart" hidden></div>
+    </section>
+
+    <section class="card">
+      <h2>Budgets this month <button type="button" class="hint" data-hint="Counts the calendar month in UTC, whatever period is selected." aria-label="Help: budgets">?</button></h2>
+      <div id="budgets"></div>
+    </section>
   </section>
 
-  <section id="tab-people" class="tab" hidden>
-    <h3>By department</h3><div id="t-departments"></div>
-    <h3>Top users</h3><div id="t-users"></div>
+  <section id="tab-usage" class="tab" hidden>
+    <section id="kpis" class="tiles" aria-label="Numbers for the selected period"></section>
+
+    <section class="card">
+      <div class="card-head">
+        <div class="seg" role="group" aria-label="What the list shows">
+          <button id="show-departments" type="button" aria-pressed="true">Departments</button>
+          <button id="show-users" type="button" aria-pressed="false">Users</button>
+        </div>
+        <button id="usage-filter" type="button" class="small" hidden></button>
+        <label class="inline-label">Sort by
+          <select id="usage-sort">
+            <option value="cost_usd">Cost</option>
+            <option value="requests">Requests</option>
+            <option value="tokens">Tokens</option>
+          </select>
+        </label>
+      </div>
+      <div id="usage-list"></div>
+    </section>
+
+    <div class="two-cards">
+      <section class="card"><h2>AI models</h2><div id="usage-models"></div></section>
+      <section class="card"><h2>Results</h2><div id="usage-results"></div></section>
+    </div>
   </section>
 
   <section id="tab-security" class="tab" hidden>
-    <div class="kpis" id="sec-kpis"></div>
-    <h3>What the filter caught</h3>
-    <p class="muted note">Counts only: the values themselves are never stored.</p>
-    <div id="t-security"></div>
-    <h3>Current rules</h3><div id="t-rules"></div>
-    <p class="muted note">Change rules in the admin menu (scripts\admin.bat, option 13).</p>
-    <h3>Latest audit entries</h3><div id="t-audit"></div>
+    <section id="filter-status" class="card filter-status" aria-label="Filter status"></section>
+    <section class="card">
+      <div class="card-head"><h2>What to look for <button type="button" class="hint" data-hint="Hide replaces the value before the AI sees the message. Stop refuses the whole message. Only counts are kept, never the values." aria-label="Help: what to look for">?</button></h2>
+        <button id="add-rule" type="button" class="small add to-end">+ Add</button></div>
+      <div id="m-rules"></div>
+    </section>
+    <section class="card">
+      <h2>Try it <button type="button" class="hint" data-hint="Shows what the filter would do with a message. Nothing is sent to an AI or saved." aria-label="Help: try it">?</button></h2>
+      <form id="form-try" class="try">
+        <textarea id="try-text" rows="2" maxlength="4000" placeholder="Type a sample message" aria-label="Sample message"></textarea>
+        <button type="submit">Try</button>
+      </form>
+      <div id="try-result" class="try-result" aria-live="polite"></div>
+    </section>
+    <section class="card"><h2>Recent activity</h2><div id="activity"></div></section>
   </section>
 
   <section id="tab-log" class="tab" hidden>
-    <h3>Latest 100 requests</h3>
-    <p class="muted note">Prompt text is never stored.</p>
-    <div id="t-requests"></div>
+    <section class="card">
+      <div class="card-head">
+        <div class="seg" role="group" aria-label="Which requests">
+          <button id="log-all" type="button" aria-pressed="true">All</button>
+          <button id="log-answered" type="button" aria-pressed="false">Answered</button>
+          <button id="log-problems" type="button" aria-pressed="false">Not answered</button>
+        </div>
+        <button id="log-outcome" type="button" class="small" hidden></button>
+        <button type="button" class="hint" data-hint="The log keeps who, when, the cost and the result. Message text is not stored here." aria-label="Help: request log">?</button>
+        <div class="log-filters">
+          <select id="log-user" aria-label="User"></select>
+          <select id="log-provider" aria-label="AI provider"></select>
+        </div>
+      </div>
+      <div id="log-list"></div>
+      <div id="log-more" class="more"></div>
+    </section>
   </section>
 
-  <section id="tab-manage" class="tab" hidden>
-    <div id="manage-msg" class="msg" hidden></div>
-    <div id="keybox" class="keybox" hidden>
-      <strong id="key-title"></strong>
-      <code id="key-value"></code>
-      <button id="key-copy" type="button" class="small">Copy key</button>
-      <button id="key-close" type="button" class="small">I have saved it</button>
-      <p class="muted note">This is the only time the key is shown. If it is lost, use "Replace key".</p>
-    </div>
+  <section id="tab-people" class="tab" hidden>
+    <section id="signups-card" class="card" hidden>
+      <h2>Waiting for approval <span id="signup-count" class="count" hidden></span> <button type="button" class="hint" data-hint="They asked for an account in YantChat. After you approve, they sign in with the password they chose." aria-label="Help: waiting for approval">?</button></h2>
+      <div id="m-signups"></div>
+    </section>
 
-    <h3>AI providers</h3>
-    <p class="muted note">Add the AI services your company already pays for. Keys are stored encrypted and are never shown again.</p>
-    <div id="m-providers"></div>
-    <form id="form-provider" class="provider-form">
-      <div class="row-form">
-        <label>1. Provider <select id="pv-preset"></select></label>
-        <label id="pv-name-box">Name (letters and numbers) <input id="pv-name" type="text" maxlength="30" autocomplete="off"></label>
-        <label id="pv-url-box">Base URL <input id="pv-url" type="text" maxlength="300" autocomplete="off"></label>
-      </div>
-      <div class="row-form">
-        <label>2. API key <input id="pv-key" type="password" maxlength="500" autocomplete="new-password"></label>
-        <button type="button" id="pv-load">Check key and load models</button>
-      </div>
-      <p id="pv-status" class="muted note"></p>
-      <div class="row-form">
-        <label>3. Model (pick from the list or type one) <input id="pv-model" type="text" maxlength="100" list="pv-models" autocomplete="off"></label>
-        <datalist id="pv-models"></datalist>
-      </div>
-      <details class="note">
-        <summary>Prices (optional)</summary>
-        <div class="row-form">
-          <label>Price per 1M input tokens (USD) <input id="pv-price-in" type="number" min="0" step="0.0001"></label>
-          <label>Price per 1M output tokens (USD) <input id="pv-price-out" type="number" min="0" step="0.0001"></label>
+    <section class="card">
+      <div class="card-head">
+        <h2>Users</h2>
+        <div class="log-filters">
+          <input id="user-search" type="search" placeholder="Search name or email" aria-label="Search users" maxlength="80">
+          <select id="user-dept" aria-label="Department"></select>
+          <button id="add-user" type="button" class="add">+ Add user</button>
         </div>
-      </details>
-      <p id="pv-hint" class="muted note"></p>
-      <div class="row-form">
-        <button type="submit" id="pv-save">Save and test</button>
-        <button type="button" id="pv-cancel" hidden>Cancel edit</button>
       </div>
-    </form>
+      <div id="m-users"></div>
+    </section>
 
-    <h3>Departments: allowed providers and monthly budget</h3>
-    <div id="m-departments"></div>
-    <form id="form-department" class="row-form">
-      <label>New department <input id="new-department" type="text" maxlength="60" required></label>
-      <button type="submit">Add department</button>
-    </form>
+    <section class="card">
+      <div class="card-head"><h2>Departments</h2><button id="add-dept" type="button" class="add to-end">+ Add department</button></div>
+      <div id="m-departments"></div>
+    </section>
+  </section>
 
-    <h3>Sign-up requests</h3>
-    <p class="muted note">Employees ask for an account in the user app. Choose a department and press Approve; they can then sign in with their email.</p>
-    <div id="m-signups"></div>
+  <section id="tab-providers" class="tab" hidden>
+    <section class="card">
+      <div class="card-head"><h2>AI providers</h2><button id="add-provider" type="button" class="add to-end">+ Add provider</button></div>
+      <div id="m-providers"></div>
+    </section>
+  </section>
 
-    <h3>Users and API keys</h3>
-    <div id="m-users"></div>
-    <form id="form-user" class="row-form">
-      <label>New user <input id="new-user" type="text" maxlength="60" required></label>
-      <label>Department <select id="new-user-dept" required></select></label>
-      <button type="submit">Add user and create key</button>
-    </form>
+  <section id="tab-settings" class="tab" hidden>
+    <section class="card">
+      <div class="card-head"><h2>Admins <button type="button" class="hint" data-hint="All admins have the same rights. If every admin forgets the password, use scripts\admin.bat on this computer." aria-label="Help: admins">?</button></h2>
+        <button id="add-admin" type="button" class="add to-end">+ Add admin</button></div>
+      <div id="s-admins"></div>
+    </section>
 
-    <h3>Email login for an existing user</h3>
-    <p class="muted note">Gives a user an email and a password for the user app, or resets them (their open sessions end). Tell them the password in person and ask them to keep it private.</p>
-    <form id="form-login-set" class="row-form">
-      <label>User <select id="ls-user" required></select></label>
-      <label>Email <input id="ls-email" type="email" maxlength="254" required></label>
-      <label>Password (8+ characters) <input id="ls-password" type="password" minlength="8" maxlength="200" autocomplete="new-password" required></label>
-      <button type="submit">Save login</button>
-    </form>
+    <section class="card">
+      <h2>Sign-ups</h2>
+      <div class="row"><span class="row-main">Employees can ask for an account</span>
+        <div class="seg" role="group" aria-label="Sign-ups">
+          <button id="signup-on" type="button" class="mask" aria-pressed="false">On</button>
+          <button id="signup-off" type="button" class="off" aria-pressed="false">Off</button>
+        </div></div>
+      <form id="form-domain" class="row"><label class="row-main plain" for="signup-domain">Company email only<small>Leave empty to accept any email. This also applies to people you add.</small></label>
+        <input id="signup-domain" type="text" maxlength="253" placeholder="company.com" autocomplete="off"><button type="submit">Save</button></form>
+    </section>
 
-    <h3>Security filter rules</h3>
-    <div id="m-rules"></div>
-
-    <h3>Admin activity</h3>
-    <div id="m-actions"></div>
+    <section class="card"><h2>Employee app</h2><div id="s-address"></div></section>
+    <section class="card"><h2>Backup</h2><div id="s-backup"></div></section>
+    <section class="card"><h2>Admin activity</h2><div id="m-actions"></div></section>
   </section>
 </main>
+</div>
+</div>
 
 <dialog id="password-dialog">
   <form id="form-password">
@@ -167,6 +215,165 @@
     <label>Repeat new password <input id="pw-new2" type="password" autocomplete="new-password" required></label>
     <p id="pw-error" class="error" hidden></p>
     <div class="row-form"><button type="submit">Save</button><button id="pw-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="user-dialog">
+  <form id="form-user" novalidate>
+    <h3 class="flush">Add user</h3>
+    <label>Name <input id="new-user" type="text" maxlength="60" autocomplete="off"></label>
+    <label id="nu-email-box">Email <input id="nu-email" type="email" maxlength="254" autocomplete="off"></label>
+    <label>Department <select id="new-user-dept"></select></label>
+    <label class="tick"><input id="nu-program" type="checkbox"> This is a program, not a person</label>
+    <p id="user-error" class="error" role="alert" hidden></p>
+    <div class="row-form"><button type="submit" class="add">Add user</button><button id="user-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="handover-dialog" class="wide">
+  <form id="form-handover">
+    <h3 class="flush" id="handover-title"></h3>
+    <p id="handover-text" class="sample"></p>
+    <p class="muted note" id="handover-note"></p>
+    <div class="row-form"><button type="submit" class="add" id="handover-copy">Copy</button><button id="handover-done" type="button">Done</button></div>
+  </form>
+</dialog>
+
+<dialog id="move-dialog">
+  <form id="form-move">
+    <h3 class="flush">Move <span id="move-title"></span></h3>
+    <label>New department <select id="move-to"></select></label>
+    <p class="muted note">What they spent this month counts for the new department too.</p>
+    <p id="move-error" class="error" role="alert" hidden></p>
+    <div class="row-form"><button type="submit" class="add">Move</button><button id="move-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="key-dialog">
+  <form id="form-key">
+    <h3 class="flush">New API key: <span id="key-user"></span></h3>
+    <p class="muted note">Only programs need a key. People sign in with their email.</p>
+    <label class="tick" id="key-replace-box"><input id="key-replace" type="checkbox"> Also cancel the old keys</label>
+    <p id="key-error" class="error" role="alert" hidden></p>
+    <div class="row-form"><button type="submit" class="add">Create key</button><button id="key-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="dept-dialog">
+  <form id="form-department">
+    <h3 class="flush">Add department</h3>
+    <label>Name <input id="new-department" type="text" maxlength="60" required></label>
+    <p id="dept-error" class="error" hidden></p>
+    <div class="row-form"><button type="submit" class="add">Add</button><button id="dept-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="rule-dialog" class="wide">
+  <form id="form-rule" novalidate>
+    <h3 class="flush" id="rule-title">Your own words or codes</h3>
+    <label>Name <input id="rule-name" type="text" maxlength="40" placeholder="Client names" autocomplete="off"></label>
+    <label>Words, one per line. <b>#</b> is any digit.
+      <textarea id="rule-words" rows="4" placeholder="Siam Steel&#10;EMP-#####"></textarea></label>
+    <div class="when-found" id="rule-found"><span>When found</span>
+      <div class="seg" role="group" aria-label="When found">
+        <button id="found-mask" type="button" class="mask" aria-pressed="true">Hide</button>
+        <button id="found-block" type="button" class="block" aria-pressed="false">Stop</button>
+      </div>
+    </div>
+    <div class="try"><input id="rule-sample" type="text" maxlength="1000" placeholder="Try it on a sample message" aria-label="Sample message" autocomplete="off">
+      <button id="rule-try" type="button">Try</button></div>
+    <div id="rule-result" class="try-result" aria-live="polite"></div>
+    <p id="rule-error" class="error" role="alert" hidden></p>
+    <div class="row-form"><button type="submit" class="add">Save</button><button id="rule-cancel" type="button">Cancel</button>
+      <button id="rule-delete" type="button" class="danger to-end" hidden>Delete</button></div>
+    <details id="rule-ready-box"><summary>Or add a ready-made type</summary><div id="rule-ready"></div></details>
+  </form>
+</dialog>
+
+<dialog id="limit-dialog">
+  <form id="form-limit" novalidate>
+    <h3 class="flush">Monthly limit: <span id="limit-title"></span></h3>
+    <label>Amount in USD <input id="limit-value" type="number" min="0.01" step="0.01" placeholder="No limit"></label>
+    <p class="muted note">Leave empty for no limit.</p>
+    <p id="limit-error" class="error" hidden></p>
+    <div class="row-form"><button type="submit" class="add">Save</button><button id="limit-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="provider-dialog" class="wide">
+  <form id="form-provider" novalidate>
+    <p id="pv-step" class="muted note"></p>
+    <h3 class="flush" id="pv-title"></h3>
+    <div id="pv-choose" class="choices"></div>
+    <div id="pv-connect">
+      <label id="pv-name-box">Name <input id="pv-name" type="text" maxlength="30" autocomplete="off" placeholder="my-ai"></label>
+      <label id="pv-url-box">Web address (base URL) <input id="pv-url" type="text" maxlength="300" autocomplete="off" placeholder="https://.../v1"></label>
+      <label id="pv-key-box">API key <input id="pv-key" type="password" maxlength="500" autocomplete="new-password"></label>
+      <p class="muted note" id="pv-hint"></p>
+    </div>
+    <div id="pv-finish">
+      <p id="pv-found" class="status-ok note"></p>
+      <label>Model <input id="pv-model" type="text" maxlength="100" list="pv-models" autocomplete="off"></label>
+      <datalist id="pv-models"></datalist>
+      <div class="pair">
+        <label>Input price ($) <input id="pv-in" type="number" min="0" step="any"></label>
+        <label>Output price ($) <input id="pv-out" type="number" min="0" step="any"></label>
+      </div>
+      <p id="pv-price-note" class="muted note"></p>
+      <label class="tick" id="pv-unknown-box"><input id="pv-unknown" type="checkbox"> I do not know the price yet</label>
+      <div class="who-can"><span class="muted">Who can use it</span><div id="pv-departments"></div></div>
+    </div>
+    <p id="pv-error" class="error" role="alert" hidden></p>
+    <div class="row-form"><button type="submit" class="add" id="pv-next">Next</button><button id="pv-skip" type="button" hidden>Continue anyway</button>
+      <button id="pv-back" type="button">Back</button><button id="pv-cancel" type="button" class="to-end">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="provider-edit-dialog">
+  <form id="form-provider-edit" novalidate>
+    <h3 class="flush" id="pe-title"></h3>
+    <div id="pe-key-part">
+      <label id="pe-url-box">Web address (base URL) <input id="pe-url" type="text" maxlength="300" autocomplete="off"></label>
+      <label>New API key <input id="pe-key" type="password" maxlength="500" autocomplete="new-password"></label>
+    </div>
+    <div id="pe-model-part">
+      <label>Model <input id="pe-model" type="text" maxlength="100" list="pe-models" autocomplete="off"></label>
+      <datalist id="pe-models"></datalist>
+      <div class="pair">
+        <label>Input price ($) <input id="pe-in" type="number" min="0" step="any"></label>
+        <label>Output price ($) <input id="pe-out" type="number" min="0" step="any"></label>
+      </div>
+      <p id="pe-price-note" class="muted note"></p>
+    </div>
+    <p id="pe-error" class="error" role="alert" hidden></p>
+    <div class="row-form"><button type="submit" class="add">Save and test</button><button id="pe-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="login-dialog">
+  <form id="form-login-set" novalidate>
+    <h3 class="flush">Sign-in for <span id="ls-title"></span></h3>
+    <label>Email <input id="ls-email" type="email" maxlength="254" autocomplete="off"></label>
+    <p id="login-error" class="error" role="alert" hidden></p>
+    <div class="row-form"><button type="submit" class="add">Create sign-in</button><button id="login-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="admin-dialog">
+  <form id="form-admin" novalidate>
+    <h3 class="flush">Add admin</h3>
+    <label>Username <input id="admin-username" type="text" maxlength="40" autocomplete="off"></label>
+    <p class="muted note">Admins can change everything here, including other admins.</p>
+    <p id="admin-error" class="error" role="alert" hidden></p>
+    <div class="row-form"><button type="submit" class="add">Add admin</button><button id="admin-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="confirm-dialog">
+  <form method="dialog" id="form-confirm">
+    <h3 class="flush">Are you sure?</h3>
+    <p id="confirm-text"></p>
+    <div class="row-form"><button type="button" id="confirm-cancel" autofocus>Cancel</button><button type="button" id="confirm-ok" class="danger-solid">Yes, continue</button></div>
   </form>
 </dialog>
 

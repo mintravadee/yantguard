@@ -65,6 +65,52 @@ def create_admin(username: str, password: str) -> int:
 _DUMMY = hash_password("x" * 12, 1000)  # keeps timing similar when the username does not exist
 
 
+def new_password() -> str:
+    """A random password that is easy to read out and type, such as "kavo-rimu-tapi-83" (about 45 bits)."""
+    syllables = [secrets.choice("bcdfghjkmnprstvwz") + secrets.choice("aeiou") for _ in range(6)]
+    return "-".join(["".join(syllables[i:i + 2]) for i in (0, 2, 4)] + [str(secrets.randbelow(90) + 10)])
+
+
+# ---------------------------------------------------------------- more than one admin (all have the same rights)
+def list_admins() -> list:
+    init_db()
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute(
+            """SELECT a.id AS id, a.username AS username,
+                      (SELECT MAX(l.created_at) FROM admin_log l
+                        WHERE l.admin_name = a.username AND l.action = 'signed in') AS last_signed_in
+               FROM admins a ORDER BY a.username COLLATE NOCASE""")]
+
+
+def reset_password(admin_id: int) -> tuple:
+    """Give an admin a new random password and sign them out everywhere. Returns (username, password)."""
+    password = new_password()
+    init_db()
+    with get_conn() as conn:
+        row = conn.execute("SELECT username FROM admins WHERE id = ?", (admin_id,)).fetchone()
+        if row is None:
+            raise GovernanceError("That admin no longer exists.")
+        conn.execute("UPDATE admins SET password_hash = ? WHERE id = ?", (hash_password(password), admin_id))
+        conn.execute("DELETE FROM admin_sessions WHERE admin_id = ?", (admin_id,))
+    return row["username"], password
+
+
+def remove_admin(admin_id: int) -> str:
+    """Remove an admin and sign them out at once. The last one stays: without any admin, anyone at this
+    computer could open the first-run page and become the admin."""
+    init_db()
+    with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")  # two admins removing each other must not both succeed
+        row = conn.execute("SELECT username FROM admins WHERE id = ?", (admin_id,)).fetchone()
+        if row is None:
+            raise GovernanceError("That admin no longer exists.")
+        if conn.execute("SELECT COUNT(*) FROM admins").fetchone()[0] <= 1:
+            raise GovernanceError("The last admin cannot be removed.")
+        conn.execute("DELETE FROM admin_sessions WHERE admin_id = ?", (admin_id,))
+        conn.execute("DELETE FROM admins WHERE id = ?", (admin_id,))
+    return row["username"]
+
+
 def authenticate_admin(username: str, password: str):
     init_db()
     with get_conn() as conn:

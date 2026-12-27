@@ -4,14 +4,14 @@ from app.governance import analytics, security, users
 from app.governance.db import get_conn, init_db
 
 
-def add(user, provider="groq", model="m", cost=0.5, tokens=100, status=200, latency=100, when="now"):
+def add(user, provider="groq", model="m", cost=0.5, tokens=100, status=200, latency=100, when="now", error=None):
     init_db()
     created = "strftime('%Y-%m-%dT%H:%M:%fZ','now')" if when == "now" else f"'{when}'"
     with get_conn() as conn:
         conn.execute(
             f"INSERT INTO requests (created_at, user_name, provider, model, total_tokens, cost_usd, "
-            f"status_code, success, latency_ms) VALUES ({created}, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (user, provider, model, tokens, cost, status, int(status == 200), latency))
+            f"status_code, success, latency_ms, error) VALUES ({created}, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (user, provider, model, tokens, cost, status, int(status == 200), latency, error))
 
 
 @pytest.fixture(autouse=True)
@@ -23,7 +23,7 @@ def data():
     add("alice", cost=1.0, tokens=200, latency=100)
     add("alice", cost=0.5, tokens=100, latency=300)
     add("bob", cost=2.0, tokens=50)
-    add("bob", status=429, cost=None, tokens=None)
+    add("bob", status=429, cost=None, tokens=None, error="Department 'Ops' used its monthly budget ($1.00)")
     add(None, status=401, cost=None, tokens=None)
     add("alice", cost=99, when="2020-01-01T00:00:00.000Z")  # outside the window
 
@@ -56,7 +56,15 @@ def test_daily_groups_by_day_and_department():
 
 def test_outcomes_have_readable_labels():
     labels = {r["outcome"]: r["requests"] for r in analytics.outcomes(30)}
-    assert labels["OK"] == 3 and labels["Budget used up"] == 1 and labels["Bad or missing API key"] == 1
+    assert labels["Answered"] == 3 and labels["Budget used up"] == 1 and labels["Wrong or missing key"] == 1
+
+
+def test_a_provider_limit_is_not_called_budget_used_up():
+    add("bob", status=429, cost=None, tokens=None, error="Groq rate limit or quota exceeded.")
+    add("bob", status=429, cost=None, tokens=None)  # no reason stored: never blame the budget
+    rows = {r["outcome"]: r for r in analytics.outcomes(30)}
+    assert rows["Budget used up"]["requests"] == 1 and rows["Budget used up"]["over_budget"] is True
+    assert rows["AI provider busy or out of quota"]["requests"] == 2
 
 
 def test_security_summary_and_kpis():
@@ -70,4 +78,41 @@ def test_security_summary_and_kpis():
 
 def test_by_model_and_recent():
     assert analytics.by_model(30)[0]["requests"] == 3
-    assert analytics.recent_requests(2)[0]["id"] > analytics.recent_requests(2)[1]["id"]
+    first, second = analytics.request_page(30, limit=2)["requests"]
+    assert (first["time"], first["id"]) > (second["time"], second["id"])
+
+
+# ---------------------------------------------------------------- request log
+
+def ids(**filters):
+    return [r["id"] for r in analytics.request_page(30, **filters)["requests"]]
+
+
+def test_request_log_filters():
+    add("bob", provider="gemini", status=429, cost=None, tokens=None, error="Gemini rate limit or quota exceeded.")
+    everything = analytics.request_page(30)["requests"]
+    assert len(everything) == 6  # the request from 2020 is outside the period
+    assert len(ids(outcome="answered")) == 3 and len(ids(outcome="problems")) == 3
+    for r in everything:  # the key of a result finds exactly the requests that ended that way
+        assert set(ids(outcome=r["outcome_key"])) == {x["id"] for x in everything if x["outcome"] == r["outcome"]}
+    assert len(ids(outcome="429-budget")) == 1 and len(ids(outcome="429")) == 1
+    assert ids(outcome="nonsense") == [] and ids(outcome="429' OR 1=1 --") == []
+    assert len(ids(user="bob")) == 3 and len(ids(user="bob", provider="gemini")) == 1
+    assert len(ids(user=analytics.NO_USER)) == 1 and ids(user="nobody") == []
+    assert analytics.log_choices(30) == {"users": ["(no key)", "alice", "bob"], "providers": ["gemini", "groq"]}
+
+
+def test_request_log_pages_do_not_shift_or_repeat():
+    same = "2099-01-01T00:00:00.000Z"
+    for _ in range(5):  # same millisecond: the id decides
+        add("alice", when=same)
+    whole, seen, before = ids(), [], None
+    while True:
+        page = analytics.request_page(30, before=before, limit=3)
+        seen += [r["id"] for r in page["requests"]]
+        if before is None:
+            add("alice", when="2099-01-02T00:00:00.000Z")  # arrives while someone is paging
+        if not page["more"]:
+            break
+        before = (page["requests"][-1]["time"], page["requests"][-1]["id"])
+    assert seen == whole

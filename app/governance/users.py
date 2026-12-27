@@ -90,6 +90,25 @@ def set_user_active(user_name: str, active: bool) -> None:
             raise GovernanceError(f"Unknown user '{user_name}'.")
 
 
+def move_user(user_name: str, department: str) -> str:
+    """Put a user in another department. Returns the old one. Spending is counted by a person's current
+    department, so what they already spent this month moves with them."""
+    init_db()
+    with get_conn() as conn:
+        row = conn.execute("""SELECT d.name AS department FROM users u JOIN departments d ON d.id = u.department_id
+                              WHERE u.name = ?""", (user_name,)).fetchone()
+        if row is None:
+            raise GovernanceError(f"Unknown user '{user_name}'.")
+        conn.execute("UPDATE users SET department_id = ? WHERE name = ?", (_department_id(conn, department), user_name))
+    return row["department"]
+
+
+def delete_unused_user(user_name: str) -> None:
+    """Take back a user that was created a moment ago because a later step failed."""
+    with get_conn() as conn:
+        conn.execute("DELETE FROM users WHERE name = ?", (user_name,))
+
+
 def authenticate(key):
     """Return {'user': ..., 'department': ...} for a valid key, otherwise None."""
     if not key or not isinstance(key, str):
@@ -119,8 +138,11 @@ def list_users():
                       (SELECT COUNT(*) FROM api_keys k
                         WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS active_keys,
                       (SELECT group_concat(k.key_prefix, ', ') FROM api_keys k
-                        WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS key_prefixes
+                        WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS key_prefixes,
+                      r.last_used AS last_used
                FROM users u JOIN departments d ON d.id = u.department_id
+               LEFT JOIN (SELECT user_name, MAX(created_at) AS last_used FROM requests GROUP BY user_name) r
+                      ON r.user_name = u.name
                ORDER BY d.name, u.name"""
         ).fetchall()
     return [dict(r) for r in rows]

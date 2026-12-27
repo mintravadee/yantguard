@@ -6,6 +6,7 @@
   /app/api/logout     end the session
   /app/api/me         who you are, the providers you may use, your department's budget
   /app/api/usage      your own numbers this month and your latest requests
+  /app/api/chats      your saved chats: list, open, save, rename, delete (only yours)
 
 A user sees only their own data. The key is sent in the X-API-Key header, the same key the
 gateway already checks, and questions go to POST /api/gateway/request, so the permission,
@@ -22,7 +23,8 @@ from pydantic import BaseModel, Field
 
 from app.dashboard.routes import HEADERS, same_origin
 from app.dashboard.routes import STATIC as DASHBOARD_STATIC
-from app.governance import accounts, analytics, budgets, providers, users
+from app.gateway.schemas import MAX_PROMPT_CHARS
+from app.governance import accounts, analytics, budgets, chats, providers, users
 from app.governance.users import GovernanceError
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -161,6 +163,7 @@ def me(who: dict = Depends(current_user)):
     b = budgets.budget_status(who["department"])
     return {
         "user": who["user"], "department": who["department"], "providers": options,
+        "limits": {"prompt_chars": MAX_PROMPT_CHARS, "message_chars": chats.MAX_QUESTION},
         "budget": {"state": b["state"], "limit": b["limit"], "spent": b["spent"],
                    "remaining": b["remaining"], "percent": b["percent"]},
     }
@@ -169,3 +172,79 @@ def me(who: dict = Depends(current_user)):
 @router.get("/api/usage", dependencies=[Depends(desktop_only)])
 def usage(who: dict = Depends(current_user)):
     return {"month": analytics.user_month(who["user"]), "recent": analytics.user_recent(who["user"], 20)}
+
+
+# ---------------------------------------------------------------- saved chats (only the owner's)
+class SaveIn(BaseModel):
+    chat_id: int | None = None
+    title: str | None = Field(default=None, max_length=200)
+    question: str = Field(max_length=chats.MAX_QUESTION)
+    answer: str = Field(max_length=chats.MAX_ANSWER)
+    provider: str | None = Field(default=None, max_length=60)
+    model: str | None = Field(default=None, max_length=120)
+    tokens: int | None = Field(default=None, ge=0)
+    replace_last: bool = False
+
+
+class RenameIn(BaseModel):
+    title: str = Field(max_length=200)
+
+
+def _chat_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except chats.ChatError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+
+
+@router.get("/api/chats", dependencies=[Depends(desktop_only)])
+def chat_list(who: dict = Depends(current_user)):
+    return {"chats": _chat_call(chats.list_chats, who["user"])}
+
+
+@router.get("/api/chats/{chat_id}", dependencies=[Depends(desktop_only)])
+def chat_open(chat_id: int, who: dict = Depends(current_user)):
+    return _chat_call(chats.get_chat, who["user"], chat_id)
+
+
+@router.post("/api/chats/save", dependencies=[Depends(desktop_only), Depends(same_origin)])
+def chat_save(body: SaveIn, who: dict = Depends(current_user)):
+    cid = _chat_call(chats.save_exchange, who["user"], body.chat_id, body.title, body.question, body.answer,
+                     body.provider, body.model, body.tokens, body.replace_last)
+    return {"chat_id": cid}
+
+
+@router.post("/api/chats/{chat_id}/rename", dependencies=[Depends(desktop_only), Depends(same_origin)])
+def chat_rename(chat_id: int, body: RenameIn, who: dict = Depends(current_user)):
+    return {"title": _chat_call(chats.rename_chat, who["user"], chat_id, body.title)}
+
+
+@router.post("/api/chats/{chat_id}/delete", dependencies=[Depends(desktop_only), Depends(same_origin)])
+def chat_delete(chat_id: int, who: dict = Depends(current_user)):
+    _chat_call(chats.delete_chat, who["user"], chat_id)
+    return {"ok": True}
+
+
+@router.post("/api/chats/delete-all", dependencies=[Depends(desktop_only), Depends(same_origin)])
+def chat_delete_all(who: dict = Depends(current_user)):
+    return {"deleted": _chat_call(chats.delete_all, who["user"])}
+
+
+# ---------------------------------------------------------------- my account
+class PasswordIn(BaseModel):
+    current: str = Field(max_length=300)
+    new: str = Field(max_length=300)
+
+
+@router.post("/api/password", dependencies=[Depends(desktop_only), Depends(same_origin)])
+def change_password(body: PasswordIn, request: Request, who: dict = Depends(current_user)):
+    key = "pw:" + who["user"]
+    if len(_recent(_login_fails, key, WINDOW_SECONDS)) >= MAX_LOGIN_FAILS:
+        raise HTTPException(429, "Too many wrong passwords. Wait a few minutes and try again.")
+    try:
+        accounts.change_password(who["user"], body.current, body.new, request.headers.get("x-api-key"))
+    except GovernanceError as exc:
+        if "current password is wrong" in str(exc):
+            _login_fails.setdefault(key, []).append(time.time())
+        raise HTTPException(400, str(exc)) from None
+    return {"ok": True, "message": "Password changed. Your other sign-ins were ended."}

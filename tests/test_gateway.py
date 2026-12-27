@@ -8,6 +8,7 @@ from google.genai.errors import ClientError, ServerError
 from groq import APIConnectionError, APIStatusError, APITimeoutError
 
 from app.gateway import gemini_client, groq_client
+from app.gateway.schemas import MAX_PROMPT_CHARS
 from app.governance.db import get_conn
 from app.main import app
 
@@ -172,10 +173,10 @@ def test_empty_or_whitespace_prompt(
     "length, expected_status",
     [
         (1, 200),
-        (3999, 200),
-        (4000, 200),
-        (4001, 422),
-        (10000, 422),
+        (MAX_PROMPT_CHARS - 1, 200),
+        (MAX_PROMPT_CHARS, 200),
+        (MAX_PROMPT_CHARS + 1, 422),
+        (MAX_PROMPT_CHARS * 3, 422),
     ]
 )
 def test_prompt_length(
