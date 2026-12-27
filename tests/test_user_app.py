@@ -1,4 +1,6 @@
 """v0.3.0: the user page (/app) - sign in with an API key, ask, see your own usage."""
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -196,3 +198,24 @@ def test_the_desktop_app_sends_the_word_the_server_looks_for():
 
     from app.userapp.routes import APP_MARKER
     assert APP_MARKER in yantguard_desktop.USER_AGENT
+
+
+# ---------------------------------------------------------------- chat layout (v0.3.x)
+def test_chat_page_has_the_chat_layout_pieces():
+    html = client.get("/app", headers=APP).text
+    for ident in ("sidebar", "new-chat", "provider", "model", "theme", "signout", "welcome", "messages",
+                  "form-ask", "prompt", "ask", "count", "view-usage", "kpis", "recent", "budget", "chat-title"):
+        assert f'id="{ident}"' in html, ident
+
+
+def test_answers_are_built_from_text_nodes_never_html():
+    """Formatted answers must not be able to inject markup: the script may not use innerHTML and friends."""
+    js = (Path(__file__).resolve().parent.parent / "app" / "userapp" / "static" / "app.js").read_text(encoding="utf-8")
+    for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+        assert banned not in js, banned
+
+
+def test_me_tells_the_page_the_prompt_limits():
+    from app.gateway.schemas import MAX_PROMPT_CHARS
+    limits = client.get(ME, headers=key("alice")).json()["limits"]
+    assert limits == {"prompt_chars": MAX_PROMPT_CHARS, "message_chars": 4000}

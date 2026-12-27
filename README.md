@@ -4,7 +4,7 @@ Yant Guard is an AI governance gateway (Senior Project I) for Gemini, Groq, and 
 
 ## Setup
 
-Run these commands from the repository root. The project recommends Python 3.11. Configure provider API keys in the dashboard under **Manage → AI providers** after starting the gateway. Keep the optional `.env` file out of Git and restart the gateway after changing settings in that file (such as `YANTGUARD_REQUIRE_KEY` or `GEMINI_TIMEOUT_SECONDS`; provider keys in `.env` are ignored by default unless `YANTGUARD_ALLOW_ENV_KEYS=true`).
+Run these commands from the repository root. The project recommends Python 3.11. Configure provider API keys in the dashboard on the **Providers** page after starting the gateway. Keep the optional `.env` file out of Git and restart the gateway after changing settings in that file (such as `YANTGUARD_REQUIRE_KEY` or `GEMINI_TIMEOUT_SECONDS`; provider keys in `.env` are ignored by default unless `YANTGUARD_ALLOW_ENV_KEYS=true`).
 
 ### macOS
 
@@ -41,14 +41,14 @@ The `requirements` folder contains `base.txt` for shared dependencies, `macos.tx
 ## Send your first request
 
 1. Open the [dashboard](http://127.0.0.1:8000/dashboard) and create the administrator account on first visit.
-2. Under **Manage → AI providers**, configure Gemini, Groq, or any OpenAI-compatible provider:
-   - **Key loading & auto-detection**: Select a provider preset or paste an API key directly (keys starting with `AIza`, `gsk_`, or `sk-or-` select Gemini, Groq, or OpenRouter automatically), then click **Check key and load models** to verify the key and fetch available models. When editing an existing provider, leave the key field empty to keep the saved key and still load models.
+2. On the **Providers** page, configure Gemini, Groq, or any OpenAI-compatible provider:
+   - **Key loading & auto-detection**: Select a provider preset or paste an API key directly (keys starting with `AIza`, `gsk_`, or `sk-or-` select Gemini, Groq, or OpenRouter automatically), then click **Load models** to verify the key and fetch available models. When editing an existing provider, leave the key field empty to keep the saved key and still load models.
    - **Model selection and pricing.** Choose a model from the loaded list or type a model name. Enter both input and output prices per million tokens, or leave both blank.
    - **Saving & testing**: Click **Save and test** to save the configuration and send a test request, or use **Test** on any saved provider row at any time.
    - **Custom providers**: Choose **Other (OpenAI-compatible API)** and enter a custom name, `https://` base URL, API key, and model name. If you change a custom provider’s base URL later, enter its API key again.
    - **Optional local providers.** If you serve models locally, choose the **Local model** preset and enter the base URL your server uses for its `/chat/completions` endpoint. `http://` is allowed for loopback addresses such as `localhost` and `127.0.0.1`. You can leave the API key blank.
    - **Security & live updates**: Provider keys are stored encrypted (Fernet) in SQLite and are never shown again (only the last 4 characters are displayed). Changes saved in the dashboard take effect on the next request without restarting the gateway. See [Provider setup](docs/PROVIDERS.md).
-3. In **Manage**, create a department and a user, issue an API key for the user, and allow the department to use a configured provider. Provider access is denied by default.
+3. On the **People** page, create a department and a user, issue an API key for the user, and allow the department to use a configured provider. Provider access is denied by default.
 4. Open the [API docs](http://127.0.0.1:8000/docs), select **Authorize**, and enter the user's Yant Guard API key. Try `POST /api/gateway/request` with the following JSON, replacing `"groq"` with the provider identifier shown in parentheses in the dashboard’s **AI providers** table (for example, `"gemini"`, `"openai"`, a custom provider name, or `"openai-2"` if you added a second account).
 
 ```json

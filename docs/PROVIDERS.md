@@ -1,17 +1,15 @@
 # AI providers (v0.2)
 
-Each company uses its own AI accounts. An admin adds them in the dashboard: **Manage > AI providers**.
+Each company uses its own AI accounts. An admin adds them in the dashboard: **Providers**.
 No file editing and no restart.
 
 ## Add a provider
 
-1. Open the dashboard (`/dashboard`), tab **Manage**, section **AI providers**.
-2. Pick the provider (or just paste the key: keys starting `AIza`, `gsk_` or `sk-or-` select Gemini, Groq or OpenRouter for you).
-3. Paste the **API key** and press **Check key and load models**. Yant Guard asks the provider which models
-   the key can use and fills the model list. Pick one, or type a name if the list is empty.
-4. Press **Save and test**. It saves the provider and sends one tiny request, then says in plain words
-   what happened (connected, key rejected, no credit, model not found, provider busy, ...).
-5. Allow the provider for departments in the table below it.
+1. Open the dashboard (`/dashboard`), page **Providers**, and press **+ Add provider**.
+2. Choose the provider and paste its **API key**. Yant Guard asks the provider which models the key can use.
+3. Pick the **model** and check the price (filled in when it is known).
+4. Tick the **departments** that may use it and finish. Yant Guard saves it and sends one tiny request, then says
+   in plain words what happened (connected, key rejected, no credit, model not found, provider busy, ...).
 
 Editing a provider: leave the key box empty to keep the saved key; the model list still loads with it.
 

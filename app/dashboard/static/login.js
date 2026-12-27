@@ -1,5 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
+try { const t = localStorage.getItem("yg_theme"); if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t); } catch (e) { /* follow the system */ }
 let setupMode = false;
 
 function fail(message) { const e = $("error"); e.textContent = message; e.hidden = false; }

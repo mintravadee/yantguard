@@ -240,3 +240,38 @@ def test_cross_site_posts_are_refused():
     r = client.post(SIGNUP, json={"name": "Ann Lee", "email": "a@corp.com", "password": PW},
                     headers={"Origin": "http://evil.example"})
     assert r.status_code == 403
+
+
+# ---------------------------------------------------------------- Round 3: employees change their own password
+PASSWORD = "/app/api/password"
+
+
+def test_change_password_needs_the_current_one_and_ends_other_sessions():
+    approved()
+    here, other = sign_in().json()["token"], sign_in().json()["token"]
+    h = {"X-API-Key": here}
+    new = "another long phrase 9"
+    assert client.post(PASSWORD, headers=h, json={"current": "wrong wrong wrong", "new": new}).status_code == 400
+    assert client.post(PASSWORD, headers=h, json={"current": PW, "new": PW}).status_code == 400          # must differ
+    assert client.post(PASSWORD, headers=h, json={"current": PW, "new": "short"}).status_code == 400      # too short
+    r = client.post(PASSWORD, headers=h, json={"current": PW, "new": new})
+    assert r.status_code == 200 and "changed" in r.json()["message"]
+    assert client.get(ME, headers=h).status_code == 200                                                   # this window stays signed in
+    assert client.get(ME, headers={"X-API-Key": other}).status_code == 401                                # other sign-ins ended
+    assert sign_in(password=PW).status_code == 401 and sign_in(password=new).status_code == 200
+
+
+def test_change_password_is_rate_limited_and_needs_a_sign_in():
+    approved()
+    h = {"X-API-Key": sign_in().json()["token"]}
+    for _ in range(5):
+        assert client.post(PASSWORD, headers=h, json={"current": "nope nope nope", "new": "another long phrase 9"}).status_code == 400
+    assert client.post(PASSWORD, headers=h, json={"current": PW, "new": "another long phrase 9"}).status_code == 429
+    assert client.post(PASSWORD, json={"current": PW, "new": "x" * 12}).status_code == 401
+
+
+def test_api_key_only_accounts_cannot_change_a_password():
+    users.create_user("Old Timer", "Engineering")
+    key = users.create_api_key("Old Timer")
+    r = client.post(PASSWORD, headers={"X-API-Key": key}, json={"current": PW, "new": "another long phrase 9"})
+    assert r.status_code == 400 and "API key" in r.json()["detail"]

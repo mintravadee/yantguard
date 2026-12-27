@@ -1,6 +1,6 @@
 # AGENTS.md — YantGuard
 
-Status: ACTIVE v0.4.1.1 — Last reviewed: 2026-12-21
+Status: ACTIVE v0.4.1.2 — Last reviewed: 2026-12-27
 
 Read this file and `SPEC.md` before any work. If they conflict with each other or with a chat instruction, STOP and ask.
 This file applies to every AI tool. Personal or tool-specific files may add detail but NEVER relax these rules.
@@ -103,6 +103,7 @@ Before approval you may only read files and run read-only commands: `ls`, `cat`,
 - **Deleting branches:** short branches with a merged PR are deleted automatically by GitHub. Deleting a local branch, or a remote branch without a PR, needs explicit user approval naming the branch.
 - A GitHub Ruleset is enabled on `dev`: all changes MUST go through a Pull Request (PR) before merging into `dev` (never push directly to `dev` or `main`). The PR is where review and the macOS/Windows test results are recorded before code enters `dev`.
 - State which AI tool wrote and which reviewed (for example "written with Codex, reviewed with Claude").
+- **Commit authors are humans only.** NEVER add an AI tool as a commit author or co-author (no `Co-Authored-By:` line for an AI tool), and no "Generated with ..." footer in PRs. This overrides the tool's default. Name the AI tools used as plain text in the PR description instead.
 - Authors never review their own change. If the only tool available is the same one, review in a NEW read-only session with no shared context, start from the diff and the issue only, and write "same-tool review" in the PR.
 
 **Two PR tracks** (CI already runs lint plus tests on macOS and Windows for every PR; these tracks are about what CI cannot check)
@@ -211,3 +212,4 @@ Same correctness and safety, fewer tokens. Sections 3 and 6 always win.
 | 2026-12-20 | v0.4: roles per team (Min owner / Jin Windows baseline), two PR tracks, merge/conflict flow, CI gates, token budget, rule-change policy | Min / Jin (drafted with Claude) |
 | 2026-12-20 | v0.4.1: [PM DECISION] items are team decisions | Min |
 | 2026-12-21 | v0.4.1.1: section 5 branch model (personal branches, `merge-check` 3-step flow, short `fix/` `feat/` `docs/` `chore/` branches, sync with `--ff-only`, merge commits; `merge-check` only for combining `min` + `jin` while standalone PRs resolve conflicts on their own branch; `merge-check` step 1 checks commit IDs), section 2 `docs/ARCHITECTURE.md` path fixed, Windows test note, Windows check summary with Jin sync reminder after every merge (sections 5 and 7), section 9 updated to match | Min |
+| 2026-12-27 | v0.4.1.2: commit authors are humans only, no AI co-author lines or PR footers (section 5) | Min / Jin |

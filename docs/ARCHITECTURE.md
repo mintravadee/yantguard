@@ -30,7 +30,9 @@ governance code can be developed independently.
 | `app/governance/request_log.py` | Middleware: key check, permission check, logging |
 | `scripts/` | Launchers and admin tools |
 | `app/dashboard/` | Usage and cost dashboard served by the gateway at `/dashboard` (plain HTML/JS, no extra server) |
+| `app/governance/backup.py` | Backup of the database and its key file (dashboard, Settings) |
 | `app/governance/accounts.py` | Employee sign-up, admin approval, email + password sign-in and session tokens |
+| `app/governance/chats.py` | Saved chats per employee (list, open, save, rename, delete); owner-only, with size limits |
 | `app/userapp/` | User page served at `/app`: an employee signs in with their API key, asks questions and sees their own usage (plain HTML/JS) |
 | `desktop/` | Desktop app: starts the gateway and shows the dashboard in a window (pywebview); PyInstaller recipe |
 
@@ -43,8 +45,10 @@ governance code can be developed independently.
 | `department_providers` | Which providers a department may use (default deny) |
 | `providers` | Providers the company set up: base URL, model, encrypted API key, optional prices |
 | `requests` | One row per gateway request: user, provider, model, tokens, status, latency |
+| `chats`, `chat_messages` | Saved YantChat conversations; titles, questions and answers are encrypted |
 
-Prompt text and raw API keys are never stored.
+Raw API keys are never stored, and the request log never holds message text. YantChat's saved chats do hold it:
+encrypted with `secret.key` (next to the database), and shown only to their owner.
 
 ## Next
 
