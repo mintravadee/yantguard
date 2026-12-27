@@ -201,6 +201,15 @@ function syncModel() {
 
 function showAskError(text, neutral) { const b = $("ask-error"); b.hidden = !text; b.textContent = text || ""; b.className = neutral ? "msg" : "msg bad"; }
 
+function historyCost(r) {
+  if (r.cost_usd != null) return money(r.cost_usd);
+  if (!r.success) return "-";
+  const missing = [];
+  if (r.prompt_tokens == null) missing.push("input");
+  if (r.completion_tokens == null) missing.push("output");
+  return missing.length ? "Unknown (no valid " + missing.join(" or ") + " token count reported)" : "Unknown";
+}
+
 async function loadUsage() {
   const u = await call("/app/api/usage");
   const k = $("kpis"); k.replaceChildren();
@@ -213,14 +222,15 @@ async function loadUsage() {
   const box = $("recent"); box.replaceChildren();
   if (!u.recent.length) { box.appendChild(el("p", { class: "muted" }, "No requests yet.")); return; }
   const t = el("table"), head = el("tr");
-  ["When", "Provider", "Model", "Tokens", "Cost", "Result"].forEach((h) => head.appendChild(el("th", {}, h)));
+  ["When", "Provider", "Model", "Input tokens", "Output tokens", "Total tokens", "Estimated cost", "Result"].forEach((h) => head.appendChild(el("th", {}, h)));
   t.appendChild(el("thead")).appendChild(head);
   const body = el("tbody");
   u.recent.forEach((r) => {
     const tr = el("tr");
     const when = new Date(r.created_at);
+    const unreported = r.success ? "Not reported" : "-";
     [isNaN(when) ? r.created_at : when.toLocaleString(), r.provider || "-", r.model || "-",
-     r.total_tokens == null ? "-" : r.total_tokens, r.cost_usd == null ? "-" : money(r.cost_usd)]
+     r.prompt_tokens ?? unreported, r.completion_tokens ?? unreported, r.total_tokens ?? unreported, historyCost(r)]
       .forEach((v) => tr.appendChild(el("td", {}, String(v))));
     tr.appendChild(el("td", { class: r.success ? "state-ok" : "state-bad" }, r.success ? "OK" : (TITLES[r.status_code] || "Failed")));
     body.appendChild(tr);
@@ -447,7 +457,7 @@ async function saveExchange(question, r, replace) {
   try {
     const out = await call("/app/api/chats/save", { method: "POST", body: JSON.stringify({
       chat_id: currentChatId, title: currentChatId ? null : question, question, answer: r.answer,
-      provider: r.provider, model: r.model, tokens: (r.usage && r.usage.total_tokens) || 0,
+      provider: r.provider, model: r.model, tokens: r.usage?.total_tokens ?? null,
       replace_last: !!(replace && currentChatId) }) });
     currentChatId = out.chat_id;
   } catch (e) { /* the answer is already on screen; it just was not saved */ }
@@ -497,8 +507,8 @@ async function ask(question, replace) {
       body: JSON.stringify({ provider: $("provider").value, prompt }) });
     if (canReplace) { old.forEach((b) => b.remove()); chat.splice(-2, 2); }
     chat.push({ role: "user", text: question }, { role: "assistant", text: r.answer });
-    const tokens = (r.usage && r.usage.total_tokens) || 0;
-    waiting.remove(); bubble("ai", r.answer, r.provider + " · " + r.model + " · " + tokens + " tokens", filterNote(r._filter));
+    const tokens = r.usage?.total_tokens ?? null;
+    waiting.remove(); bubble("ai", r.answer, r.provider + " · " + r.model + " · " + (tokens == null ? "Total tokens not reported" : tokens + " tokens"), filterNote(r._filter));
     answered = true;
     await saveExchange(question, r, canReplace);
   } catch (e) {

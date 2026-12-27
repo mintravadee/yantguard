@@ -210,7 +210,8 @@ def user_month(user_name: str) -> dict:
 
 def user_recent(user_name: str, limit: int = 20) -> list:
     return _rows(
-        """SELECT created_at, provider, model, total_tokens, cost_usd, status_code, success, error
+        """SELECT created_at, provider, model, prompt_tokens, completion_tokens, total_tokens,
+                  cost_usd, status_code, success, error
            FROM requests WHERE user_name = ? ORDER BY id DESC LIMIT ?""",
         (user_name, max(1, min(int(limit), 100))),
     )

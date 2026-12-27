@@ -20,6 +20,7 @@ from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
+from app.gateway.usage import normalize_usage
 from app.governance.budgets import budget_status, has_budget
 from app.governance.db import init_db, log_request
 from app.governance.pricing import has_price, quote_cost
@@ -213,6 +214,7 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
 
         ok = status_code == 200
         usage = data.get("usage") if ok and isinstance(data.get("usage"), dict) else {}
+        usage = normalize_usage(usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("total_tokens"))
         if not ok and error is None:
             detail = data.get("detail")
             error = detail if isinstance(detail, str) else "request failed"

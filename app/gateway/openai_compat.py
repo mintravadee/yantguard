@@ -9,6 +9,7 @@ import httpx
 
 from app.gateway import retry
 from app.gateway.retry import ProviderStatusError
+from app.gateway.usage import normalize_usage
 from app.governance.providers import normalize_base_url
 
 _REASON = re.compile(r"^[a-z][a-z0-9_]{2,40}$")
@@ -29,10 +30,6 @@ def _reason(response) -> str | None:
 
 def chat_url(base_url: str) -> str:
     return normalize_base_url(base_url) + "/chat/completions"
-
-
-def _count(value) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
 async def generate(cfg: dict, prompt: str, *, transport=None) -> dict:
@@ -59,14 +56,9 @@ async def generate(cfg: dict, prompt: str, *, transport=None) -> dict:
         raise ValueError(f"{cfg['name']} returned no text")
 
     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-    prompt_tokens, completion_tokens = _count(usage.get("prompt_tokens")), _count(usage.get("completion_tokens"))
     return {
         "provider": cfg["name"],
         "model": cfg["model"],
         "answer": answer,
-        "usage": {
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "total_tokens": _count(usage.get("total_tokens")) or prompt_tokens + completion_tokens,
-        },
+        "usage": normalize_usage(usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("total_tokens")),
     }

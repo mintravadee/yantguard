@@ -39,7 +39,7 @@ From source: `scripts\run_user.bat --server http://it-pc:8000`.
    tokens used, and follow-up questions remember the earlier messages. **New chat** starts over.
 3. **See why something failed.** Blocked by the security filter, provider not allowed, budget used up,
    provider has no credit or is busy: each is shown in plain words, not as an HTTP code.
-4. **My usage.** This month's requests, tokens, cost and blocked requests, and the latest 20 requests.
+4. **My usage.** This month's requests, tokens, cost and blocked requests, and the latest 20 requests. In each successful request, a reported token count of zero is shown as 0. Missing or invalid counts are unknown. The provider must report both input and output counts for the gateway to calculate an estimated cost.
    The department's monthly budget is shown when the admin has set one.
 
 **About the chat memory.** Conversations are saved, encrypted, on the company server (see "Saved chats"). The gateway takes one
