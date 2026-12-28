@@ -151,6 +151,28 @@ def test_model_without_price_is_blocked_with_api_keys_on(monkeypatch, tmp_path):
     assert r.status_code == 403 and calls == []
 
 
+def test_unpriced_model_is_blocked_with_budget_remaining(monkeypatch, tmp_path):
+    from app.governance import budgets, users
+
+    calls = _local_provider_without_price(monkeypatch, tmp_path)
+    monkeypatch.setenv("YANTGUARD_REQUIRE_KEY", "true")
+    users.create_department("Engineering")
+    users.create_user("alice", "Engineering")
+    users.grant_provider("Engineering", "ollama")
+    budgets.set_budget("Engineering", 10)
+    assert budgets.budget_status("Engineering")["remaining"] == 10
+
+    response = client.post(
+        "/api/gateway/request",
+        json={"provider": "ollama", "prompt": "hi"},
+        headers={"X-API-Key": users.create_api_key("alice")},
+    )
+    assert response.status_code == 403
+    assert "price" in response.json()["detail"].lower()
+    assert calls == []
+    assert _logged() == [(None, None)]
+
+
 def test_admin_price_of_zero_allows_a_free_local_model(monkeypatch, tmp_path):
     calls = _local_provider_without_price(monkeypatch, tmp_path)
     providers.save_provider("ollama", base_url="http://localhost:11434/v1", model="llama3",
