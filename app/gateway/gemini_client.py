@@ -45,6 +45,9 @@ def _get_client(api_key: str, timeout_seconds: float) -> genai.Client:
     global _client, _client_key
     key = (api_key, timeout_seconds)
     if _client is None or _client_key != key:
+        # groq renames httpx.Timeout's module, so the SDK would wrongly pick httpx2 (#60).
+        # retry.py and routes.py also only handle httpx errors.
+        os.environ["GOOGLE_GENAI_HTTP_CLIENT"] = "httpx"
         _client = genai.Client(
             api_key=api_key,
             http_options=types.HttpOptions(

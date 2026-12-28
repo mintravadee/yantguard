@@ -1,4 +1,5 @@
 import asyncio
+import os
 
 import httpx
 import pytest
@@ -222,3 +223,20 @@ def test_dashboard_rotates_gemini_without_restart(mock_gemini_http, monkeypatch)
             assert seen[-1][0] == key and model in seen[-1][1]
         assert transports[0].is_closed and not transports[1].is_closed
     assert transports[1].is_closed
+
+
+@pytest.mark.parametrize("backend", [None, "auto", "httpx2"])
+def test_gemini_client_always_uses_httpx(monkeypatch, backend):
+    """Issue #60: no mock transport here, because it would hide the bug."""
+    monkeypatch.setenv("GOOGLE_GENAI_HTTP_CLIENT", backend or "auto")
+    if backend is None:
+        monkeypatch.delenv("GOOGLE_GENAI_HTTP_CLIENT")
+    monkeypatch.setattr(gemini_client, "_client", None)
+    monkeypatch.setattr(gemini_client, "_client_key", None)
+
+    client = gemini_client._get_client("test-key", 20.0)
+    try:
+        assert os.environ["GOOGLE_GENAI_HTTP_CLIENT"] == "httpx"
+        assert isinstance(client._api_client._async_httpx_client, httpx.AsyncClient)
+    finally:
+        asyncio.run(gemini_client._close(client))
