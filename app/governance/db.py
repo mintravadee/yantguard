@@ -229,10 +229,11 @@ def init_db() -> None:
         from app.governance.pricing_migration import upgrade
 
         upgrade(conn)
-    _encrypt_old_chats()
+    _look_after_old_chats()
 
 
-def _encrypt_old_chats() -> None:
+def _look_after_old_chats() -> None:
+    """Once per start: encrypt chats of an older version, then delete the expired ones."""
     path = str(db_path())
     if path in _checked_for_old_chats:
         return
@@ -242,6 +243,10 @@ def _encrypt_old_chats() -> None:
         chats.encrypt_old_chats()
     except Exception as exc:  # old chats stay readable and the gateway keeps working; the next start tries again
         logger.error("Could not encrypt older saved chats (%s)", type(exc).__name__)
+    try:
+        chats.delete_expired_chats()
+    except Exception as exc:  # the next chat list or start tries again
+        logger.error("Could not delete expired chats (%s)", type(exc).__name__)
 
 
 def get_setting(name: str) -> str | None:

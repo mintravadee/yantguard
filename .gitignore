@@ -37,4 +37,6 @@ build/
 # Development tool caches
 .ruff_cache/
 
-.claude/settings.local.json
+# local workspace
+.claude/
+.codex/

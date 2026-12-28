@@ -1,8 +1,10 @@
 """v0.3.1: saved chats - each employee sees only their own, with sensible limits."""
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
-from app.governance import accounts, chats, db, providers, users
+from app.governance import accounts, chats, db, providers, security, users
 from app.governance.db import db_path, get_conn
 from app.main import app
 
@@ -33,7 +35,9 @@ ANN, BOB = "Ann Lee", "Bob Ray"
 # ---------------------------------------------------------------- storage
 def test_first_exchange_creates_a_chat_titled_from_the_question():
     cid = chats.save_exchange(ANN, None, None, "  How do I   reset my VPN?  ", "Open settings...", "groq", "m", 12)
-    assert chats.list_chats(ANN) == [{"id": cid, "title": "How do I reset my VPN?", "updated_at": chats.list_chats(ANN)[0]["updated_at"]}]
+    listed = chats.list_chats(ANN)
+    assert listed == [{"id": cid, "title": "How do I reset my VPN?", "updated_at": listed[0]["updated_at"],
+                       "expires_at": listed[0]["expires_at"]}]
     got = chats.get_chat(ANN, cid)
     assert [(m["role"], m["content"]) for m in got["messages"]] == [("user", "How do I   reset my VPN?"), ("assistant", "Open settings...")]
     assert got["messages"][1]["provider"] == "groq" and got["messages"][1]["tokens"] == 12
@@ -201,12 +205,20 @@ def raw_files():
     return b"".join(p.read_bytes() for p in db_path().parent.glob(db_path().name + "*"))
 
 
+def ago(**time):
+    """That long ago, written as SQLite writes updated_at."""
+    return (datetime.now(UTC) - timedelta(**time)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+OLD_DATE = ago(days=20)
+
+
 def old_chat(title="Old topic lotus", question="old question lotus", answer="old answer " + THAI):
     """A chat as an older version saved it: plain text."""
     with get_conn() as conn:
         uid = conn.execute("SELECT id FROM users WHERE name = ?", (ANN,)).fetchone()["id"]
-        cid = conn.execute("INSERT INTO chats (user_id, title, updated_at) VALUES (?, ?, '2026-12-01T00:00:00.000Z')",
-                           (uid, title)).lastrowid
+        cid = conn.execute("INSERT INTO chats (user_id, title, updated_at) VALUES (?, ?, ?)",
+                           (uid, title, OLD_DATE)).lastrowid
         for role, text in (("user", question), ("assistant", answer)):
             conn.execute("INSERT INTO chat_messages (chat_id, role, content) VALUES (?, ?, ?)", (cid, role, text))
     return cid
@@ -241,7 +253,7 @@ def test_older_chats_are_encrypted_on_the_next_start():
     listed = chats.list_chats(ANN)
     raw = raw_files()
     assert b"lotus" not in raw and THAI.encode() not in raw
-    assert listed == [{"id": cid, "title": "Old topic lotus", "updated_at": "2026-12-01T00:00:00.000Z"}]
+    assert [(c["id"], c["title"], c["updated_at"]) for c in listed] == [(cid, "Old topic lotus", OLD_DATE)]
     assert [m["content"] for m in chats.get_chat(ANN, cid)["messages"]] == ["old question lotus", "old answer " + THAI]
     assert chats.encrypt_old_chats() == 0  # a second time changes nothing
 
@@ -288,3 +300,119 @@ def test_an_invalid_key_refuses_to_save_and_never_falls_back_to_plain_text(monke
     with get_conn() as conn:
         assert conn.execute("SELECT COUNT(*) FROM chats").fetchone()[0] == 0
     assert b"lotus" not in raw_files()
+
+
+# ------------------------------------------------------------ masked before saving
+
+def stored(cid):
+    """Title and texts as they are in the database, only decrypted."""
+    with get_conn() as conn:
+        rows = [conn.execute("SELECT title AS t FROM chats WHERE id = ?", (cid,)).fetchone(),
+                *conn.execute("SELECT content AS t FROM chat_messages WHERE chat_id = ? ORDER BY id", (cid,))]
+    return [chats._decrypt(r["t"]) for r in rows]
+
+
+def test_questions_and_titles_are_masked_before_saving_but_answers_are_not():
+    cid = chats.save_exchange(ANN, None, None, "mail somchai@abc.com", "Sent to info@abc.com")
+    assert stored(cid) == ["mail [EMAIL]", "mail [EMAIL]", "Sent to info@abc.com"]
+    chats.save_exchange(ANN, cid, None, "again somchai@abc.com", "ok", replace_last=True)
+    assert stored(cid)[1:] == ["again [EMAIL]", "ok"]
+    named = chats.save_exchange(ANN, None, "For somchai@abc.com", "q", "a")
+    assert stored(named)[0] == "For [EMAIL]"
+
+
+def test_a_new_name_is_masked_and_the_page_gets_the_saved_one():
+    h, cid = token("ann@corp.com"), chats.save_exchange(ANN, None, "T", "q", "a")
+    r = client.post(f"{LIST}/{cid}/rename", headers=h, json={"title": "Call somchai@abc.com"})
+    assert r.json()["title"] == "Call [EMAIL]" == stored(cid)[0]
+
+
+def test_block_rules_hide_the_value_too_built_in_and_custom():
+    security.save_custom_rule("Secret project", ["Falcon"], "block")
+    security.save_custom_rule("Not used", ["harmless"], "off")
+    cid = chats.save_exchange(ANN, None, None, "Falcon password: hunter2 harmless", "a")
+    assert stored(cid)[1] == "[SECRET PROJECT] [PASSWORD] harmless"
+
+
+def test_masking_happens_before_the_title_is_shortened():
+    question = "x" * 70 + " somchai@abc.com and more"   # shortening first would leave "somcha..."
+    cid = chats.save_exchange(ANN, None, None, question, "a")
+    assert "somc" not in stored(cid)[0] and len(stored(cid)[0]) <= chats.MAX_TITLE
+
+
+def test_saved_text_is_masked_even_when_the_filter_is_switched_off(monkeypatch):
+    monkeypatch.setenv("YANTGUARD_FILTER", "false")
+    assert stored(chats.save_exchange(ANN, None, None, "mail somchai@abc.com", "a"))[1] == "mail [EMAIL]"
+
+
+def test_nothing_is_saved_or_logged_when_the_filter_fails(monkeypatch, caplog):
+    cid = chats.save_exchange(ANN, None, "Plans", "q", "a")
+
+    def breaks(text, *_):
+        raise RuntimeError("cannot read " + text)
+
+    monkeypatch.setattr(security, "scan_prompt", breaks)
+    h = token("ann@corp.com")
+    for path, body in ((SAVE, {"question": "lotus", "answer": "a"}),
+                       (SAVE, {"chat_id": cid, "question": "lotus", "answer": "a", "replace_last": True}),
+                       (f"{LIST}/{cid}/rename", {"title": "lotus"})):
+        r = client.post(path, headers=h, json=body)
+        assert r.status_code == 503 and "not saved" in r.json()["detail"] and "lotus" not in r.text
+    assert stored(cid) == ["Plans", "q", "a"] and len(chats.list_chats(ANN)) == 1
+    assert "lotus" not in caplog.text
+
+
+def test_a_long_first_question_is_saved_with_a_title_from_the_server():
+    r = client.post(SAVE, headers=token("ann@corp.com"), json={"question": "long " * 700, "answer": "a"})
+    assert r.status_code == 200 and stored(r.json()["chat_id"])[0].startswith("long long")
+
+
+# ------------------------------------------------------------ deleted after 30 days
+
+def set_age(cid, **time):
+    with get_conn() as conn:
+        conn.execute("UPDATE chats SET updated_at = ? WHERE id = ?", (ago(**time), cid))
+
+
+def left_over():
+    with get_conn() as conn:
+        return ([r["id"] for r in conn.execute("SELECT id FROM chats ORDER BY id")],
+                conn.execute("SELECT COUNT(DISTINCT chat_id) AS n FROM chat_messages").fetchone()["n"])
+
+
+def test_loading_a_list_deletes_everybodys_expired_chats_and_only_those():
+    old, bobs, young = (chats.save_exchange(who, None, "T", "q", "a") for who in (ANN, BOB, ANN))
+    set_age(old, days=30, minutes=1)
+    set_age(bobs, days=31)
+    set_age(young, days=29, hours=23, minutes=55)
+    assert [c["id"] for c in chats.list_chats(ANN)] == [young]
+    assert left_over() == ([young], 1)
+
+
+def test_a_start_of_the_server_deletes_expired_chats():
+    cid = chats.save_exchange(ANN, None, "T", "q", "a")
+    set_age(cid, days=31)
+    db.init_db()
+    assert left_over() == ([cid], 1)  # only once per start
+    restart()
+    db.init_db()
+    assert left_over() == ([], 0)
+
+
+def test_a_new_message_restarts_the_30_days_but_opening_and_renaming_do_not():
+    cid = chats.save_exchange(ANN, None, "T", "q", "a")
+    set_age(cid, days=25)
+
+    def days_left():
+        return (datetime.fromisoformat(chats.list_chats(ANN)[0]["expires_at"]) - datetime.now(UTC)) / timedelta(days=1)
+
+    chats.get_chat(ANN, cid)
+    chats.rename_chat(ANN, cid, "New name")
+    assert 4.9 < days_left() < 5.1
+    chats.save_exchange(ANN, cid, None, "q2", "a2")
+    assert 29.9 < days_left() <= 30
+
+
+def test_the_page_gets_the_numbers_from_the_server():
+    me = client.get("/app/api/me", headers=token("ann@corp.com")).json()
+    assert me["chat_retention"] == {"days": chats.KEEP_DAYS, "warn_days": chats.WARN_DAYS} == {"days": 30, "warn_days": 7}
