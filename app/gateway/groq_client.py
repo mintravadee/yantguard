@@ -5,6 +5,7 @@ import httpx
 from groq import AsyncGroq
 
 from app.gateway import retry
+from app.gateway.usage import normalize_usage
 
 
 async def generate(prompt: str) -> dict:
@@ -34,21 +35,15 @@ async def generate(prompt: str) -> dict:
     if not isinstance(answer, str) or not answer:
         raise ValueError("Groq returned no text")
 
-    usage = response.usage
+    usage = getattr(response, "usage", None)
 
     return {
         "provider": "groq",
         "model": model,
         "answer": answer,
-        "usage": {
-            "prompt_tokens": (
-                usage.prompt_tokens if usage else 0
-            ),
-            "completion_tokens": (
-                usage.completion_tokens if usage else 0
-            ),
-            "total_tokens": (
-                usage.total_tokens if usage else 0
-            ),
-        },
+        "usage": normalize_usage(
+            getattr(usage, "prompt_tokens", None),
+            getattr(usage, "completion_tokens", None),
+            getattr(usage, "total_tokens", None),
+        ),
     }
