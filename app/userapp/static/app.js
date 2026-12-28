@@ -167,6 +167,7 @@ async function enter(key) {
   $("who").textContent = me.user + " · " + me.department;
   $("greeting").textContent = "Hello, " + String(me.user).split(" ")[0];
   if (me.limits) { promptLimit = me.limits.prompt_chars || promptLimit; messageLimit = me.limits.message_chars || messageLimit; }
+  if (me.chat_retention) { keepDays = me.chat_retention.days; warnDays = me.chat_retention.warn_days; }
   $("prompt").maxLength = messageLimit; setCount();
   showView("chat");
   loadChats();
@@ -344,7 +345,7 @@ function bubble(kind, text, note, filter) {
 function growPrompt() { const t = $("prompt"); t.style.height = "auto"; t.style.height = Math.min(200, t.scrollHeight) + "px"; }
 function resetChat() {
   chat = []; $("messages").replaceChildren(); showAskError(""); $("prompt").value = ""; setCount();
-  $("chat-title").textContent = "New chat"; lastQuestion = ""; currentChatId = null; growPrompt(); syncWelcome();
+  $("chat-title").textContent = "New chat"; lastQuestion = ""; currentChatId = null; keepShown = false; growPrompt(); syncWelcome();
   setReplaceNext(false); syncLastActions();
   if (typeof renderChatList === "function") renderChatList();
 }
@@ -367,6 +368,30 @@ document.querySelectorAll(".example").forEach((b) => b.addEventListener("click",
 
 // ---------------------------------------------------------------- saved chats (kept on the company server, yours only)
 let currentChatId = null, chatList = [];
+let keepDays = 30, warnDays = 7, keepShown = false;   // the server sends the real numbers (see enter)
+
+// Whole calendar days until the chat is deleted, or null when that is still far away.
+function daysLeft(c) {
+  const end = new Date(c.expires_at), now = new Date();
+  if (isNaN(end) || end - now > warnDays * 86400000) return null;
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  return Math.max(0, Math.round((day(end) - day(now)) / 86400000));
+}
+function renderExpiryNote() {
+  const n = chatList.filter((c) => daysLeft(c) !== null).length, box = $("expiry-note");
+  box.hidden = !n;
+  box.textContent = n ? (n === 1 ? "1 chat" : n + " chats") + " will be deleted within " + warnDays + " days. Send a message in a chat to keep it." : "";
+}
+// Pop-up for the first message of every new chat. The message is sent meanwhile; nothing waits for OK.
+function showKeepDialog() {
+  if (keepShown) return;                             // "Try again" of the same first message
+  keepShown = true;
+  $("keep-title").textContent = "This chat is kept for " + keepDays + " days";
+  $("keep-text").textContent = "It will be deleted " + keepDays + " days after your last message. Sending a new message restarts the "
+    + keepDays + " days. Copy anything you need to keep.";
+  if (!$("keep-dialog").open) $("keep-dialog").showModal();
+}
+$("keep-dialog").addEventListener("close", () => $("prompt").focus());
 
 function dayGroup(iso) {
   const d = new Date(iso); if (isNaN(d)) return "Earlier";
@@ -377,7 +402,7 @@ function dayGroup(iso) {
 
 function renderChatList() {
   const box = $("chat-list"), q = $("chat-search").value.trim().toLowerCase();
-  box.replaceChildren();
+  box.replaceChildren(); renderExpiryNote();
   const shown = chatList.filter((c) => !q || c.title.toLowerCase().includes(q));
   if (!shown.length) { box.appendChild(el("p", { class: "chat-empty" }, chatList.length ? "No chat matches." : "Your chats will appear here.")); return; }
   let group = "";
@@ -391,6 +416,8 @@ function renderChatList() {
 function chatItem(c) {
   const row = el("div", { class: "chat-item" + (c.id === currentChatId ? " active" : ""), "data-id": String(c.id) });
   const open = el("button", { type: "button", class: "chat-name", title: c.title }, c.title);
+  const left = daysLeft(c);
+  if (left !== null) open.appendChild(el("small", { class: "chat-expiry" }, left === 0 ? "Deletes today" : left === 1 ? "Deletes tomorrow" : "Deletes in " + left + " days"));
   open.addEventListener("click", () => openChat(c.id));
   const actions = el("div", { class: "chat-actions" });
   const edit = el("button", { type: "button", class: "mini", "aria-label": "Rename", title: "Rename" }, "✎");
@@ -422,8 +449,8 @@ function startRename(row, c) {
     const title = input.value.trim();
     if (save && title && title !== c.title) {
       try {
-        await call("/app/api/chats/" + c.id + "/rename", { method: "POST", body: JSON.stringify({ title }) });
-        if (currentChatId === c.id) $("chat-title").textContent = title;
+        const r = await call("/app/api/chats/" + c.id + "/rename", { method: "POST", body: JSON.stringify({ title }) });
+        if (currentChatId === c.id) $("chat-title").textContent = r.title;   // as saved: private data is hidden
       } catch (e) { showAskError(explain(e)); }
     }
     await loadChats();
@@ -456,11 +483,11 @@ async function openChat(id) {
 async function saveExchange(question, r, replace) {
   try {
     const out = await call("/app/api/chats/save", { method: "POST", body: JSON.stringify({
-      chat_id: currentChatId, title: currentChatId ? null : question, question, answer: r.answer,
+      chat_id: currentChatId, question, answer: r.answer,   // the server makes the title from the question
       provider: r.provider, model: r.model, tokens: r.usage?.total_tokens ?? null,
       replace_last: !!(replace && currentChatId) }) });
     currentChatId = out.chat_id;
-  } catch (e) { /* the answer is already on screen; it just was not saved */ }
+  } catch (e) { showAskError("The answer is on your screen, but it was not saved. " + (e instanceof TypeError ? explain(e) : e.message)); }
   await loadChats();
 }
 $("chat-search").addEventListener("input", renderChatList);
@@ -485,7 +512,7 @@ function setBusy(on) {
 }
 function stopWaiting() { if (inflight) inflight.abort(); }
 $("ask").addEventListener("click", (ev) => { if (busy) { ev.preventDefault(); stopWaiting(); } });
-document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && busy) stopWaiting(); });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && busy && !$("keep-dialog").open) stopWaiting(); });
 
 // replace = true: this question and its answer take the place of the last exchange (Regenerate, Edit last message).
 // The old exchange stays on screen, dimmed, until the new answer has arrived.
@@ -497,7 +524,7 @@ async function ask(question, replace) {
   const old = canReplace ? [lastBubble("bubble me"), lastBubble("bubble ai")].filter(Boolean) : [];
   old.forEach((b) => b.classList.add("replacing"));
   const meBubble = bubble("me", question); lastQuestion = question; lastReplace = canReplace;
-  if (!chat.length) $("chat-title").textContent = question.length > 60 ? question.slice(0, 57) + "..." : question;
+  if (!chat.length) { $("chat-title").textContent = question.length > 60 ? question.slice(0, 57) + "..." : question; showKeepDialog(); }
   $("prompt").value = ""; setCount(); growPrompt(); setReplaceNext(false);
   const waiting = bubble("ai wait", "Thinking ...");
   inflight = new AbortController(); setBusy(true);

@@ -93,8 +93,16 @@ inline rename (pencil) and delete (bin, click twice to confirm). Opening an old 
   missing is listed as "Locked chat" and cannot be opened.
 - Chats saved by an older version are encrypted once, when the new version first starts. Older versions cannot read them after that.
 - Limits: 200 chats per person (the least recently used are dropped first) and 400 messages per chat.
-- Saved text is what the person typed and what the AI answered. The security filter's masking (emails, phone numbers)
-  applies to what is sent to the AI, not to the saved copy of what the person typed.
+- **Masked before saving.** Questions and titles (also a new name) go through the security filter first, with the
+  administrator's rules, so a reopened chat shows `[EMAIL]` instead of the address. Values of "block" rules are hidden too,
+  and this also happens when the filter is switched off with `YANTGUARD_FILTER=false`. If the filter fails, the chat is not
+  saved and the page says so. AI answers are saved as they are. The filter only knows its patterns and rules: names of
+  people and places are not recognised. Chats saved by an older version are not masked afterwards.
+- **Deleted after 30 days without a new message**, for everybody, when the server starts and when somebody loads their chat
+  list. Opening or renaming a chat does not restart the 30 days; a new message does. A deleted chat cannot be recovered,
+  except from a backup.
+- **The page says so in time:** a pop-up with the first message of every new chat, and from 7 days before the end a label in
+  the list ("Deletes in 3 days") and a note at the top. Both numbers are in `app/governance/chats.py` (`KEEP_DAYS`, `WARN_DAYS`).
 - Endpoints: `GET /app/api/chats`, `GET /app/api/chats/{id}`, `POST /app/api/chats/save`,
   `POST /app/api/chats/{id}/rename`, `POST /app/api/chats/{id}/delete`.
 

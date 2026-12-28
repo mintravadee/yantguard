@@ -5,9 +5,13 @@ read, rename or delete another person's chat (a wrong or foreign id looks the sa
 Admins have no screen for chat text; the dashboard only shows the usual usage numbers.
 Titles, questions and answers are stored encrypted, with the same key as the provider API keys (secret.key), so a
 copy of the database alone cannot be read. Without that key the chats are lost: back up both files.
+Questions and titles go through the security filter before they are encrypted, so a value the filter knows (an email,
+a card number) is never saved. Answers are saved as they are.
 Limits keep the database small: 200 chats per person (the least recently used go first), 400 messages per chat.
+A chat is deleted KEEP_DAYS days after its last message; the page warns the owner WARN_DAYS days before.
 """
 import logging
+from datetime import UTC, datetime, timedelta
 
 from app.governance.db import get_conn, init_db
 
@@ -17,6 +21,7 @@ ENCRYPTED = "enc1:"  # in front of encrypted text; anything without it was saved
 LOCKED_TITLE = "Locked chat"
 MAX_CHATS, MAX_MESSAGES = 200, 400
 MAX_TITLE, MAX_QUESTION, MAX_ANSWER = 80, 4000, 100_000
+KEEP_DAYS, WARN_DAYS = 30, 7  # counted from the last message; the page gets both numbers from the server
 
 
 class ChatError(Exception):
@@ -25,6 +30,23 @@ class ChatError(Exception):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
         self.status = status
+
+
+def _mask(*texts: str) -> list:
+    """The texts as they may be saved: everything the security filter knows is replaced, e.g. by [EMAIL].
+
+    Uses the administrator's rules. "Block" rules hide the value here too, and it also runs when the filter is
+    switched off for sending. If the filter fails nothing may be saved.
+    Call it before opening a write transaction: reading the rules needs the database too."""
+    from app.governance import security  # imported here: security uses init_db(), which uses this module
+    try:
+        actions = security.get_rule_actions()
+        # scan_prompt() only reports a custom "block" word, it does not replace it
+        custom = [{**r, "action": "mask"} if r["action"] == "block" else r for r in security.list_custom_rules()]
+        return [security.scan_prompt(t, actions, custom)["text"] for t in texts]
+    except Exception as exc:
+        logger.warning("Security filter failed, chat text not saved (%s)", type(exc).__name__)
+        raise ChatError("The security filter had a problem, so this was not saved.", 503) from None
 
 
 def _encrypt(text: str) -> str:
@@ -65,6 +87,23 @@ def encrypt_old_chats() -> int:
     return done
 
 
+def delete_expired_chats() -> int:
+    """Delete everybody's chats that had no new message for KEEP_DAYS days. Returns how many were removed.
+    Called by init_db() once per start and whenever somebody loads their chat list."""
+    oldest = datetime.now(UTC) - timedelta(days=KEEP_DAYS)
+    cutoff = oldest.strftime("%Y-%m-%dT%H:%M:%S.") + f"{oldest.microsecond // 1000:03d}Z"  # same format as updated_at
+    with get_conn() as conn:
+        conn.execute("DELETE FROM chat_messages WHERE chat_id IN (SELECT id FROM chats WHERE updated_at <= ?)", (cutoff,))
+        done = conn.execute("DELETE FROM chats WHERE updated_at <= ?", (cutoff,)).rowcount
+    if done:
+        logger.info("Deleted %d chats without a new message for %d days", done, KEEP_DAYS)
+    return done
+
+
+def _expires_at(updated_at: str) -> str:
+    return (datetime.fromisoformat(updated_at) + timedelta(days=KEEP_DAYS)).isoformat()
+
+
 def _title(text, fallback="New chat") -> str:
     t = " ".join(str(text or "").split())
     if len(t) > MAX_TITLE:
@@ -92,12 +131,13 @@ def _own_chat(conn, uid: int, chat_id):
 
 def list_chats(user: str) -> list:
     init_db()
+    delete_expired_chats()
     with get_conn() as conn:
         uid = _user_id(conn, user)
         rows = conn.execute(
             "SELECT id, title, updated_at FROM chats WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT ?",
             (uid, MAX_CHATS)).fetchall()
-    return [{**dict(r), "title": _decrypt(r["title"]) or LOCKED_TITLE} for r in rows]
+    return [{**dict(r), "title": _decrypt(r["title"]) or LOCKED_TITLE, "expires_at": _expires_at(r["updated_at"])} for r in rows]
 
 
 def get_chat(user: str, chat_id) -> dict:
@@ -124,6 +164,7 @@ def save_exchange(user: str, chat_id, title, question: str, answer: str,
     if len(question) > MAX_QUESTION or len(answer) > MAX_ANSWER:
         raise ChatError("That message is too long to save.")
     init_db()
+    question, title = _mask(question, str(title or ""))  # before the title is shortened: half an email is not recognised
     with get_conn() as conn:
         uid = _user_id(conn, user)
         if chat_id in (None, "", 0):
@@ -154,10 +195,11 @@ def save_exchange(user: str, chat_id, title, question: str, answer: str,
 
 
 def rename_chat(user: str, chat_id, title) -> str:
-    title = _title(title, fallback="")
-    if not title:
+    """Returns the name as it was saved: masked and shortened."""
+    if not _title(title, fallback=""):
         raise ChatError("Type a name for the chat.")
     init_db()
+    title = _title(_mask(str(title))[0])
     with get_conn() as conn:
         uid = _user_id(conn, user)
         chat = _own_chat(conn, uid, chat_id)

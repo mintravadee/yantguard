@@ -164,6 +164,7 @@ def me(who: dict = Depends(current_user)):
     return {
         "user": who["user"], "department": who["department"], "providers": options,
         "limits": {"prompt_chars": MAX_PROMPT_CHARS, "message_chars": chats.MAX_QUESTION},
+        "chat_retention": {"days": chats.KEEP_DAYS, "warn_days": chats.WARN_DAYS},
         "budget": {"state": b["state"], "limit": b["limit"], "spent": b["spent"],
                    "remaining": b["remaining"], "percent": b["percent"]},
     }

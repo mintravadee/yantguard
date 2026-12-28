@@ -139,3 +139,11 @@ input[type=text], textarea { font: inherit; border: 1px solid var(--line); borde
 .account-form .primary { margin-top: 14px; }
 button.danger { background: none; color: var(--bad); border-color: var(--bad); }
 button.danger.sure { background: var(--bad); color: #fff; }
+
+/* ---------- saved chats are deleted after a while: pop-up for a new chat, label in the list */
+.keep-dialog { width: min(420px, calc(100vw - 32px)); padding: 20px 22px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--surface); color: var(--text); }
+.keep-dialog::backdrop { background: rgba(0, 0, 0, .4); }
+.keep-dialog h2 { margin: 0 0 8px; font-size: 18px; }
+.keep-dialog p { margin: 0; color: var(--text-2); }
+.chat-expiry { display: block; font-size: 11.5px; font-weight: 400; color: var(--warn); }
