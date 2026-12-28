@@ -112,11 +112,11 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
             if budget and budget["state"] == "exceeded":
                 self._safe_log(
                     provider, user_name, 429, b"", started,
-                    f"Department '{who['department']}' used its monthly budget (${budget['limit']:.2f})",
+                    f"Department '{who['department']}' used its monthly budget (${budget['limit']:.4f})",
                 )
                 return JSONResponse(
                     status_code=429,
-                    content={"detail": f"Your department's monthly budget (${budget['limit']:.2f}) is used up. Ask an admin to raise it."},
+                    content={"detail": f"Your department's monthly budget (${budget['limit']:.4f}) is used up. Ask an admin to raise it."},
                 )
             if budget and budget["state"] == "warning":
                 warning = f"{budget['percent']}% of the monthly budget is used"

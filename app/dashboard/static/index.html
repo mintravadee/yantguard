@@ -293,7 +293,7 @@
 <dialog id="limit-dialog">
   <form id="form-limit" novalidate>
     <h3 class="flush">Monthly limit: <span id="limit-title"></span></h3>
-    <label>Amount in USD <input id="limit-value" type="number" min="0.01" step="0.01" placeholder="No limit"></label>
+    <label>Amount in USD <input id="limit-value" type="number" min="0.000000000001" step="any" placeholder="No limit"></label>
     <p class="muted note">Leave empty for no limit.</p>
     <p id="limit-error" class="error" hidden></p>
     <div class="row-form"><button type="submit" class="add">Save</button><button id="limit-cancel" type="button">Cancel</button></div>

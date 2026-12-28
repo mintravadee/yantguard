@@ -200,7 +200,7 @@ def _active_prices(provider, model):
         price = pricing_versions.get_price(provider, model)
     except pricing_versions.PriceNotFound:
         return {"price_in": None, "price_out": None, "price_source": None}
-    return {"price_in": float(price["input_price"]), "price_out": float(price["output_price"]),
+    return {"price_in": price["input_price"], "price_out": price["output_price"],
             "price_source": price["source"]}
 
 
@@ -302,8 +302,8 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
                  base_url=excluded.base_url, model=excluded.model, api_key_enc=excluded.api_key_enc,
                  price_in=excluded.price_in, price_out=excluded.price_out, updated_at=excluded.updated_at""",
             (name, label, kind, base_url, model, key_enc,
-             float(price_in) if price_in is not None else None,
-             float(price_out) if price_out is not None else None, preset))
+             str(price_in) if price_in is not None else None,
+             str(price_out) if price_out is not None else None, preset))
         conn.execute("DELETE FROM provider_tests WHERE provider = ?", (name,))  # it says nothing about the new settings
     apply_to_environment()
     return name

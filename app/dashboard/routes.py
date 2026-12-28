@@ -178,7 +178,9 @@ def summary(days: int = Query(30, ge=1, le=365)):
         "days": days,
         "user_limit": USER_LIMIT,
         "kpis": analytics.kpis(days),
-        "budgets": budgets.all_budget_status(),
+        "budgets": [{**b, "spent_exact": format(b["spent"], ".12f"),
+                     "limit_exact": None if b["limit"] is None else format(b["limit"], ".12f")}
+                    for b in budgets.all_budget_status()],
         "daily": analytics.daily(days),
         "by_department": analytics.by_department(days),
         "by_user": analytics.by_user(days, limit=USER_LIMIT),
@@ -239,7 +241,7 @@ class AccessIn(BaseModel):
 
 class BudgetIn(BaseModel):
     department: str = Field(max_length=60)
-    monthly_limit_usd: float | None = Field(default=None, ge=0, le=1e9)  # null or 0 removes the limit
+    monthly_limit_usd: Decimal | None = Field(default=None, ge=0, le=1_000_000_000, decimal_places=12)  # null or 0 removes the limit
 
 
 class ProviderIn(BaseModel):
@@ -297,7 +299,9 @@ def manage_overview():
     return {
         "providers": [p["name"] for p in providers.list_providers() if p["configured"]],
         "departments": [{"name": n, "providers": perms[n], "budget": status[n]["limit"],
-                         "spent": status[n]["spent"], "state": status[n]["state"]} for n in perms],
+                         "budget_exact": None if status[n]["limit"] is None else format(status[n]["limit"], ".12f"),
+                         "spent": status[n]["spent"], "spent_exact": format(status[n]["spent"], ".12f"),
+                         "state": status[n]["state"]} for n in perms],
         "users": users.list_users(),
         "signups": accounts.list_signups(),
         "rules": security.get_rule_actions(),
@@ -408,7 +412,7 @@ def set_budget(body: BudgetIn, admin: dict = Depends(current_admin)):
     if not limit:
         _run(admin, "removed budget", body.department, lambda: budgets.clear_budget(body.department))
     else:
-        _run(admin, "set budget", f"{body.department}: ${limit:.2f}", lambda: budgets.set_budget(body.department, limit))
+        _run(admin, "set budget", f"{body.department}: ${limit:.4f}", lambda: budgets.set_budget(body.department, limit))
     return {"ok": True}
 
 
@@ -416,7 +420,9 @@ def set_budget(body: BudgetIn, admin: dict = Depends(current_admin)):
 def list_providers():
     tests, month = providers.last_tests(), analytics.providers_this_month()
     nothing = {"cost_usd": 0, "requests": 0, "last_answer": None}
-    return {"providers": [{**p, "test": tests.get(p["name"]), "month": month.get(p["name"], nothing)}
+    return {"providers": [{**p, "price_in": None if p["price_in"] is None else format(p["price_in"], "f"),
+                           "price_out": None if p["price_out"] is None else format(p["price_out"], "f"),
+                           "test": tests.get(p["name"]), "month": month.get(p["name"], nothing)}
                           for p in providers.list_providers()]}
 
 
@@ -472,7 +478,7 @@ async def discover_models(body: DiscoverIn):
         return {"ok": False, "models": [], "message": "The provider answered, but not with a model list. Type the model name yourself."}
     if not models:
         return {"ok": True, "models": [], "message": "The key works, but no models were listed. Type the model name yourself."}
-    prices = {model: {"in": float(p_in), "out": float(p_out)} for model, (p_in, p_out) in providers.model_prices(name).items()}
+    prices = {model: {"in": format(p_in, "f"), "out": format(p_out, "f")} for model, (p_in, p_out) in providers.model_prices(name).items()}
     return {"ok": True, "models": models, "prices": prices, "message": f"Key accepted. {len(models)} models found."}
 
 

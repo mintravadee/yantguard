@@ -5,6 +5,8 @@ returns plain lists of dicts, so any front end can use them.
 Costs are the "equivalent list price" from Step 5; requests with an unknown
 model have no cost and count as 0 here.
 """
+from decimal import Decimal
+
 from app.governance.db import get_conn, init_db
 
 SINCE = "r.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)"
@@ -34,14 +36,21 @@ def _window(days: int) -> str:
 def _rows(sql: str, params: tuple) -> list:
     init_db()
     with get_conn() as conn:
-        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+        rows = [dict(r) for r in conn.execute(sql, params)]
+    for row in rows:
+        if row.get("cost_usd") is not None:
+            row["cost_usd"] = Decimal(row["cost_usd"])
+            # Keep the existing numeric API field. Browsers use the exact value
+            # for display and grouping, even beyond the JSON number precision.
+            row["cost_usd_exact"] = format(row["cost_usd"], ".12f")
+    return rows
 
 
 def kpis(days: int = 30) -> dict:
     row = _rows(
         f"""SELECT COUNT(*) AS requests,
                    COALESCE(SUM(r.success), 0) AS successful,
-                   COALESCE(SUM(r.cost_usd), 0) AS cost_usd,
+                   COALESCE(cost_sum(r.cost_usd), 0) AS cost_usd,
                    COALESCE(SUM(r.total_tokens), 0) AS tokens,
                    AVG(CASE WHEN r.success = 1 THEN r.latency_ms END) AS avg_latency_ms
             FROM requests r WHERE {SINCE}""",
@@ -62,7 +71,7 @@ def daily(days: int = 30) -> list:
     """One row per day and department: requests and cost."""
     return _rows(
         f"""SELECT substr(r.created_at, 1, 10) AS day, {DEPT} AS department,
-                   COUNT(*) AS requests, COALESCE(SUM(r.cost_usd), 0) AS cost_usd
+                   COUNT(*) AS requests, COALESCE(cost_sum(r.cost_usd), 0) AS cost_usd
             {FROM} WHERE {SINCE}
             GROUP BY day, department ORDER BY day, department""",
         (_window(days),),
@@ -73,8 +82,8 @@ def by_department(days: int = 30) -> list:
     return _rows(
         f"""SELECT {DEPT} AS department, COUNT(*) AS requests,
                    COALESCE(SUM(r.total_tokens), 0) AS tokens,
-                   COALESCE(SUM(r.cost_usd), 0) AS cost_usd
-            {FROM} WHERE {SINCE} GROUP BY department ORDER BY cost_usd DESC, requests DESC""",
+                   COALESCE(cost_sum(r.cost_usd), 0) AS cost_usd
+            {FROM} WHERE {SINCE} GROUP BY department ORDER BY cost_usd COLLATE decimal_order DESC, requests DESC""",
         (_window(days),),
     )
 
@@ -83,9 +92,9 @@ def by_user(days: int = 30, limit: int = 10) -> list:
     return _rows(
         f"""SELECT COALESCE(r.user_name, '{NO_USER}') AS user, {DEPT} AS department,
                    COUNT(*) AS requests, COALESCE(SUM(r.total_tokens), 0) AS tokens,
-                   COALESCE(SUM(r.cost_usd), 0) AS cost_usd
+                   COALESCE(cost_sum(r.cost_usd), 0) AS cost_usd
             {FROM} WHERE {SINCE} GROUP BY user, department
-            ORDER BY cost_usd DESC, requests DESC LIMIT ?""",
+            ORDER BY cost_usd COLLATE decimal_order DESC, requests DESC LIMIT ?""",
         (_window(days), limit),
     )
 
@@ -93,7 +102,7 @@ def by_user(days: int = 30, limit: int = 10) -> list:
 def by_model(days: int = 30) -> list:
     return _rows(
         f"""SELECT r.provider AS provider, COALESCE(r.model, '-') AS model, COUNT(*) AS requests,
-                   COALESCE(SUM(r.cost_usd), 0) AS cost_usd,
+                   COALESCE(cost_sum(r.cost_usd), 0) AS cost_usd,
                    AVG(r.latency_ms) AS avg_latency_ms
             FROM requests r WHERE {SINCE} AND r.success = 1
             GROUP BY provider, model ORDER BY requests DESC""",
@@ -116,7 +125,7 @@ def _name_outcome(row: dict) -> dict:
 def providers_this_month() -> dict:
     """provider -> cost, requests and the time of the last answer, for this calendar month (UTC)."""
     rows = _rows(
-        """SELECT provider, COALESCE(SUM(cost_usd), 0) AS cost_usd, COUNT(*) AS requests,
+        """SELECT provider, COALESCE(cost_sum(cost_usd), 0) AS cost_usd, COUNT(*) AS requests,
                   MAX(CASE WHEN success = 1 THEN created_at END) AS last_answer
            FROM requests WHERE provider IS NOT NULL AND created_at >= strftime('%Y-%m-01T00:00:00.000Z', 'now')
            GROUP BY provider""", ())
@@ -201,7 +210,7 @@ def user_month(user_name: str) -> dict:
                   COALESCE(SUM(success), 0) AS successful,
                   COALESCE(SUM(CASE WHEN status_code = 400 THEN 1 ELSE 0 END), 0) AS blocked,
                   COALESCE(SUM(total_tokens), 0) AS tokens,
-                  COALESCE(SUM(cost_usd), 0) AS cost_usd
+                  COALESCE(cost_sum(cost_usd), 0) AS cost_usd
            FROM requests
            WHERE user_name = ? AND substr(created_at, 1, 7) = strftime('%Y-%m', 'now')""",
         (user_name,),

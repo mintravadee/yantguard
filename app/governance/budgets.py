@@ -5,22 +5,21 @@ the department. At 80% the state is "warning"; at 100% the gateway refuses new
 requests with HTTP 429 before anything is sent to a provider.
 Requests whose model has no known price (cost None) cannot be counted.
 
-Amounts are added and compared as whole numbers of 0.00000001 USD (costs are stored
-with 8 decimals), so float drift cannot let a request pass a limit already reached.
+Amounts are added and compared using the stored 12-place costs.
 """
-import math
 from decimal import Decimal
 
 from app.governance.db import get_conn, init_db
 from app.governance.users import GovernanceError, _department_id
 
 WARN_AT_PERCENT = 80
-UNITS_PER_USD = 100_000_000
 
 
-def set_budget(department: str, monthly_limit_usd: float) -> None:
-    if not isinstance(monthly_limit_usd, (int, float)) or not math.isfinite(monthly_limit_usd) \
-            or monthly_limit_usd <= 0:
+def set_budget(department: str, monthly_limit_usd: Decimal | int | float) -> None:
+    if not isinstance(monthly_limit_usd, (Decimal, int, float)) or isinstance(monthly_limit_usd, bool):
+        raise GovernanceError("The budget must be a number greater than 0.")
+    limit = Decimal(str(monthly_limit_usd))
+    if not limit.is_finite() or limit <= 0:
         raise GovernanceError("The budget must be a number greater than 0.")
     init_db()
     with get_conn() as conn:
@@ -28,7 +27,7 @@ def set_budget(department: str, monthly_limit_usd: float) -> None:
         conn.execute(
             """INSERT INTO department_budgets (department_id, monthly_limit_usd) VALUES (?, ?)
                ON CONFLICT(department_id) DO UPDATE SET monthly_limit_usd = excluded.monthly_limit_usd""",
-            (dept_id, float(monthly_limit_usd)),
+            (dept_id, str(limit)),
         )
 
 
@@ -51,22 +50,17 @@ def has_budget(department: str) -> bool:
     return row is not None
 
 
-def _limit_units(limit) -> int:
-    """A limit in USD as whole units. A limit below one unit counts as one unit, never 0."""
-    return max(int(round(Decimal(str(limit)) * UNITS_PER_USD)), 1)
-
-
-def _status_from(department, limit, spent_units) -> dict:
-    spent = spent_units / UNITS_PER_USD
+def _status_from(department, limit, spent) -> dict:
+    spent = Decimal(spent)
     if limit is None:
         return {"department": department, "limit": None, "spent": spent,
                 "remaining": None, "percent": None, "state": "no_budget"}
-    limit_units = _limit_units(limit)
-    state = ("exceeded" if spent_units >= limit_units
-             else "warning" if spent_units * 100 >= limit_units * WARN_AT_PERCENT else "ok")
+    limit = Decimal(limit)
+    state = ("exceeded" if spent >= limit
+             else "warning" if spent * 100 >= limit * WARN_AT_PERCENT else "ok")
     return {"department": department, "limit": limit, "spent": spent,
-            "remaining": max(limit_units - spent_units, 0) / UNITS_PER_USD,
-            "percent": round(spent_units / limit_units * 100, 1), "state": state}
+            "remaining": max(limit - spent, Decimal(0)),
+            "percent": round(spent / limit * 100, 1), "state": state}
 
 
 def budget_status(department: str) -> dict:
@@ -74,14 +68,14 @@ def budget_status(department: str) -> dict:
     with get_conn() as conn:
         row = conn.execute(
             """SELECT d.name AS name, b.monthly_limit_usd AS lim,
-                      (SELECT COALESCE(SUM(CAST(ROUND(r.cost_usd * ?) AS INTEGER)), 0) FROM requests r
+                      (SELECT COALESCE(cost_sum(r.cost_usd), 0) FROM requests r
                          JOIN users u ON u.name = r.user_name
                         WHERE u.department_id = d.id
                           AND substr(r.created_at, 1, 7) = strftime('%Y-%m', 'now')) AS spent
                FROM departments d
                LEFT JOIN department_budgets b ON b.department_id = d.id
                WHERE d.name = ?""",
-            (UNITS_PER_USD, department),
+            (department,),
         ).fetchone()
     if row is None:
         raise GovernanceError(f"Unknown department '{department}'.")

@@ -1,5 +1,6 @@
 import sqlite3
 from contextlib import closing
+from decimal import Decimal
 
 from fastapi.testclient import TestClient
 
@@ -11,16 +12,35 @@ from app.main import app
 client = TestClient(app)
 
 
+def test_one_token_keeps_six_decimal_rate_through_storage():
+    from app.governance.db import log_request
+
+    version = pricing_versions.create_version("local", "test-model", "0.123456", "0.0375",
+                                              effective_from=pricing_versions.now())
+    cost, version_id = pricing.quote_cost("test-model", 1, 0, provider="local")
+    assert cost == Decimal("0.000000123456")
+    assert version_id == version["id"]
+    log_request(user_name=None, provider="local", model="test-model", total_tokens=1,
+                cost_usd=cost, status_code=200, success=True, price_version_id=version_id)
+    assert _logged() == [("0.000000123456", version_id)]
+
+
+def test_round_once_after_combining_input_and_output():
+    pricing_versions.create_version("local", "small", "0.0000004", "0.0000004",
+                                     effective_from=pricing_versions.now())
+    assert pricing.calculate_cost("small", 1, 1, provider="local") == Decimal("0.000000000001")
+
+
 def test_calculate_cost_known_model():
     # 1M in + 1M out on gpt-oss-20b = 0.075 + 0.30
     assert pricing.calculate_cost("openai/gpt-oss-20b", 1_000_000, 1_000_000) == 0.375
-    assert pricing.calculate_cost("openai/gpt-oss-20b", 1000, 500) == 0.000225
+    assert pricing.calculate_cost("openai/gpt-oss-20b", 1000, 500) == Decimal("0.000225")
 
 
 def test_prefix_match_and_unknown_model():
     assert pricing.calculate_cost("gemini-3.8-flash-001", 1_000_000, 0) == 0.75
     # the longer name wins: flash-lite is not priced as flash
-    assert pricing.calculate_cost("gemini-3.5-flash-lite", 1_000_000, 0) == 0.30
+    assert pricing.calculate_cost("gemini-3.5-flash-lite", 1_000_000, 0) == Decimal("0.30")
     assert pricing.calculate_cost("gemini-3.5-flash", 1_000_000, 0) == 1.50
     assert pricing.calculate_cost("mystery-model", 10, 10) is None
     assert pricing.calculate_cost(None, 10, 10) is None
@@ -33,7 +53,7 @@ def test_override_file(tmp_path, monkeypatch):
     monkeypatch.setattr(pricing, "OVERRIDE_FILE", f)
     assert pricing.calculate_cost("my-model", 1_000_000, 1_000_000) == 3.0
     f.write_text("not json", encoding="utf-8")  # broken file must not crash
-    assert pricing.calculate_cost("openai/gpt-oss-20b", 1_000_000, 0) == 0.075
+    assert pricing.calculate_cost("openai/gpt-oss-20b", 1_000_000, 0) == Decimal("0.075")
 
 
 def test_cost_is_logged(monkeypatch):
@@ -49,7 +69,7 @@ def test_cost_is_logged(monkeypatch):
     init_db()
     with closing(sqlite3.connect(db_path())) as conn:
         (cost,) = conn.execute("SELECT cost_usd FROM requests").fetchone()
-    assert cost == 0.000225
+    assert cost == "0.000225000000"
 
 
 def test_gateway_logs_provider_specific_costs_for_shared_model(monkeypatch, tmp_path):
@@ -74,7 +94,7 @@ def test_gateway_logs_provider_specific_costs_for_shared_model(monkeypatch, tmp_
 
     with closing(sqlite3.connect(db_path())) as conn:
         rows = conn.execute("SELECT provider, model, cost_usd FROM requests ORDER BY provider").fetchall()
-    assert rows == [("provider-a", "shared", 1.00), ("provider-b", "shared", 2.50)]
+    assert rows == [("provider-a", "shared", "1.000000000000"), ("provider-b", "shared", "2.500000000000")]
 
 
 def _gpt_oss_request(monkeypatch):
@@ -96,7 +116,7 @@ def _logged():
 def test_request_records_the_price_version_used(monkeypatch):
     _gpt_oss_request(monkeypatch)
     used = pricing_versions.get_price("groq", "openai/gpt-oss-20b")
-    assert _logged() == [(0.000225, used["id"])]
+    assert _logged() == [("0.000225000000", used["id"])]
 
 
 def test_price_change_keeps_old_request_cost_and_version(monkeypatch):
@@ -106,7 +126,7 @@ def test_price_change_keeps_old_request_cost_and_version(monkeypatch):
                                           effective_from=pricing_versions.now())
     _gpt_oss_request(monkeypatch)
     # 1000 * $1/1M + 500 * $2/1M = $0.002; the first row keeps its cost and version
-    assert _logged() == [(0.000225, old["id"]), (0.002, new["id"])]
+    assert _logged() == [("0.000225000000", old["id"]), ("0.002000000000", new["id"])]
 
 
 def test_unknown_price_records_no_version():
@@ -180,7 +200,7 @@ def test_admin_price_of_zero_allows_a_free_local_model(monkeypatch, tmp_path):
     assert client.post("/api/gateway/request", json={"provider": "ollama", "prompt": "hi"}).status_code == 200
     assert calls == ["ollama"]
     used = pricing_versions.get_price("ollama", "llama3")
-    assert _logged() == [(0.0, used["id"])]
+    assert _logged() == [("0.000000000000", used["id"])]
 
 
 def test_price_check_error_blocks_the_request_with_503(monkeypatch, tmp_path):

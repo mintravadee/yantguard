@@ -1,4 +1,5 @@
 import re
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -50,6 +51,9 @@ def test_static_only_serves_the_known_files(client):
 
 def test_summary_numbers(client):
     d = client.get("/dashboard/api/summary?days=30").json()
+    assert d["kpis"]["cost_usd_exact"] == "0.900000000000"
+    assert d["budgets"][0]["spent_exact"] == "0.900000000000"
+    assert d["budgets"][0]["limit_exact"] == "1.000000000000"
     assert d["kpis"]["requests"] == 1 and d["kpis"]["cost_usd"] == 0.9
     assert d["kpis"]["filter_masked"] == 1
     assert d["budgets"][0]["state"] == "warning" and d["budgets"][0]["percent"] == 90.0
@@ -213,7 +217,7 @@ def test_moving_a_user_to_another_department(client):
     users.create_department("Ops")
     assert client.post(f"{USERS}/alice/department", json={"department": "Ops"}).status_code == 200
     assert user_row(client, "alice")["department"] == "Ops"
-    assert budgets.budget_status("Ops")["spent"] == 0.9 and budgets.budget_status("Eng")["spent"] == 0  # spending follows
+    assert budgets.budget_status("Ops")["spent"] == Decimal("0.9") and budgets.budget_status("Eng")["spent"] == 0  # spending follows
     assert client.post(f"{USERS}/alice/department", json={"department": "Nope"}).status_code == 400
     assert client.post(f"{USERS}/ghost/department", json={"department": "Eng"}).status_code == 400
     assert user_row(client, "alice")["department"] == "Ops" and user_row(client, "alice")["last_used"]

@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -143,10 +144,10 @@ def test_gateway_uses_a_custom_provider_end_to_end(fake):
     r = gateway()
     assert r.status_code == 200 and r.json()["answer"] == "OK from fake" and r.json()["model"] == "acme-1"
     assert Fake.seen[0]["auth"] == f"Bearer {SECRET}" and Fake.seen[0]["path"] == "/v1/chat/completions"
-    assert pricing.calculate_cost("acme-1", 1000, 500, provider="acme") == pytest.approx(0.004)  # price typed by the admin
+    assert pricing.calculate_cost("acme-1", 1000, 500, provider="acme") == Decimal("0.004")  # price typed by the admin
     with db.get_conn() as conn:
         row = conn.execute("SELECT provider, model, cost_usd FROM requests").fetchone()
-    assert (row["provider"], row["model"]) == ("acme", "acme-1") and row["cost_usd"] == pytest.approx(0.004)
+    assert (row["provider"], row["model"]) == ("acme", "acme-1") and row["cost_usd"] == "0.004000000000"
 
 
 def test_unknown_or_removed_provider_is_422(fake):
@@ -539,7 +540,11 @@ def test_upgrade_keeps_every_old_value_and_the_dummy_keys_still_decrypt(tmp_path
     assert cols.count("preset") == 1 and cols[-1] == "preset"
     assert set(after) == set(before)
     for name, old in before.items():
-        assert tuple(after[name])[:-1] == old, name   # every old column unchanged
+        actual = dict(after[name])
+        for field in ("price_in", "price_out"):
+            if actual[field] is not None:
+                actual[field] = Decimal(actual[field])
+        assert tuple(actual.values())[:-1] == old, name   # every old value preserved
         assert after[name]["preset"] is None, name    # nothing guessed is written
     for name, key in DUMMY_KEYS.items():
         assert providers.get_custom(name)["api_key"] == key
@@ -630,4 +635,4 @@ def test_cost_this_month_and_where_a_price_came_from(admin, fake):
 def test_checking_a_key_also_tells_known_prices(admin, fake, monkeypatch):
     monkeypatch.setattr(model_list, "GROQ_BASE", fake)
     r = admin.post(f"{API}/providers/discover", json={"name": "groq", "api_key": "gsk-test-1234567"}).json()
-    assert r["ok"] and r["prices"]["openai/gpt-oss-20b"] == {"in": 0.075, "out": 0.3}
+    assert r["ok"] and r["prices"]["openai/gpt-oss-20b"] == {"in": "0.075", "out": "0.3"}

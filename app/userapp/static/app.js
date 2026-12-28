@@ -6,7 +6,16 @@ const el = (tag, attrs, text) => {
   if (text !== undefined) e.textContent = text;
   return e;
 };
-const money = (n) => (n == null ? "-" : "$" + Number(n).toFixed(n && n < 0.01 ? 5 : 4));
+function money(value) {
+  if (value == null) return "-";
+  const text = typeof value === "number" ? value.toFixed(12) : String(value);
+  const [whole, part = ""] = text.split(".");
+  const places = part.padEnd(12, "0");
+  const units = BigInt(whole + places.slice(0, 4)), rest = BigInt(places.slice(4));
+  const up = rest > 50000000n || (rest === 50000000n && units % 2n === 1n);
+  const digits = String(units + (up ? 1n : 0n)).padStart(5, "0");
+  return "$" + digits.slice(0, -4) + "." + digits.slice(-4);
+}
 let apiKey = "", providers = [];
 
 // ---------------------------------------------------------------- theme
@@ -203,7 +212,7 @@ function syncModel() {
 function showAskError(text, neutral) { const b = $("ask-error"); b.hidden = !text; b.textContent = text || ""; b.className = neutral ? "msg" : "msg bad"; }
 
 function historyCost(r) {
-  if (r.cost_usd != null) return money(r.cost_usd);
+  if (r.cost_usd != null) return money(r.cost_usd_exact ?? r.cost_usd);
   if (!r.success) return "-";
   const missing = [];
   if (r.prompt_tokens == null) missing.push("input");
@@ -215,7 +224,7 @@ async function loadUsage() {
   const u = await call("/app/api/usage");
   const k = $("kpis"); k.replaceChildren();
   [["Requests", u.month.requests], ["Tokens", u.month.tokens.toLocaleString()],
-   ["Cost (list price)", money(u.month.cost_usd)], ["Blocked", u.month.blocked]].forEach(([label, value]) => {
+   ["Cost (list price)", money(u.month.cost_usd_exact ?? u.month.cost_usd)], ["Blocked", u.month.blocked]].forEach(([label, value]) => {
     const t = el("div", { class: "kpi" });
     t.appendChild(el("div", { class: "label" }, label)); t.appendChild(el("div", { class: "value" }, String(value)));
     k.appendChild(t);
