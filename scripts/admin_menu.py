@@ -5,6 +5,7 @@ Double-click admin.bat in the repo root, or run:
 """
 import subprocess
 import sys
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -131,7 +132,7 @@ def show_log() -> None:
         err = f" | {r['error']}" if r["error"] else ""
         print(f"  #{r['id']} {r['created_at'][:19]} | {r['user_name'] or '-'} | "
               f"{r['provider']}/{r['model']} | tokens {r['total_tokens']} | "
-              f"cost {'-' if r['cost_usd'] is None else '$%.6f' % r['cost_usd']} | "
+              f"cost {'-' if r['cost_usd'] is None else '$' + format(Decimal(r['cost_usd']), '.4f')} | "
               f"HTTP {r['status_code']} | {r['latency_ms']} ms{err}")
     print(f"  ({total} request(s) in total)")
 
@@ -175,8 +176,8 @@ def set_budget() -> None:
         return
     value = ask("Monthly budget in USD (type 0 to remove the limit): ")
     try:
-        amount = float(value)
-    except ValueError:
+        amount = Decimal(value)
+    except InvalidOperation:
         print("Please type a number, for example 5 or 12.50.")
         return
     if amount == 0:
@@ -184,7 +185,7 @@ def set_budget() -> None:
         print(f"'{dept}' no longer has a budget.")
     else:
         budgets.set_budget(dept, amount)
-        print(f"'{dept}' may spend ${amount:.2f} per month.")
+        print(f"'{dept}' may spend ${amount:.4f} per month.")
 
 
 def show_budgets() -> None:
@@ -196,7 +197,7 @@ def show_budgets() -> None:
             print(f"  {r['department']:<15} no budget set (spent ${r['spent']:.4f} this month)")
             continue
         flag = {"ok": "", "warning": "  << WARNING: over 80%", "exceeded": "  << BLOCKED: budget used up"}[r["state"]]
-        print(f"  {r['department']:<15} ${r['spent']:.4f} of ${r['limit']:.2f} ({r['percent']}%), "
+        print(f"  {r['department']:<15} ${r['spent']:.4f} of ${r['limit']:.4f} ({r['percent']}%), "
               f"${r['remaining']:.4f} left{flag}")
 
 

@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import pytest
 
 from app.governance import analytics, security, users
@@ -26,6 +28,23 @@ def data():
     add("bob", status=429, cost=None, tokens=None, error="Department 'Ops' used its monthly budget ($1.00)")
     add(None, status=401, cost=None, tokens=None)
     add("alice", cost=99, when="2020-01-01T00:00:00.000Z")  # outside the window
+
+
+def test_totals_use_stored_costs_before_display_rounding():
+    for _ in range(3):
+        add("precision", cost="0.000016666667")
+    total = Decimal("0.000050000001")
+    assert analytics.user_month("precision")["cost_usd"] == total
+    assert analytics.kpis()["cost_usd"] == Decimal("3.5") + total
+    assert format(total, ".4f") == "0.0001"
+
+
+def test_rank_uses_numeric_cost_order_and_preserves_large_totals():
+    add("large", cost="10000000.000000000001")
+    add("other", cost="9.999999999999")
+    assert analytics.by_user(limit=1)[0]["user"] == "large"
+    assert analytics.user_month("large")["cost_usd_exact"] == "10000000.000000000001"
+    assert analytics.kpis()["cost_usd"] == Decimal("10000013.500000000000")
 
 
 def test_kpis():

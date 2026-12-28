@@ -1,6 +1,8 @@
+import re
 import sqlite3
 from contextlib import closing
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.gateway import groq_client
@@ -80,8 +82,34 @@ def test_older_database_gets_price_version_column_without_data_changes(tmp_path,
     (row,) = rows()
     assert row["price_version_id"] is None
     assert (row["created_at"], row["provider"], row["model"], row["cost_usd"]) == (
-        "2026-01-01T00:00:00.000Z", "groq", "m", 0.5)
+        "2026-01-01T00:00:00.000Z", "groq", "m", "0.500000000000")
     assert (row["prompt_tokens"], row["completion_tokens"], row["total_tokens"]) == (0, 0, 0)
+
+
+def test_interrupted_upgrade_rolls_back_and_retries_with_history_intact(tmp_path, monkeypatch):
+    from app.governance.db import SCHEMA
+
+    path = tmp_path / "legacy.db"
+    monkeypatch.setenv("YANTGUARD_DB", str(path))
+    with closing(sqlite3.connect(path)) as conn:
+        # Reproduce the legacy REAL columns, then force the second conversion to fail.
+        legacy = re.sub(r"(cost_usd|price_in|price_out)\s+TEXT", r"\1 REAL", SCHEMA)
+        conn.executescript(legacy)
+        conn.execute("INSERT INTO requests(cost_usd,status_code,success,price_version_id) VALUES (0.12345678,200,1,7)")
+        conn.execute("UPDATE sqlite_sequence SET seq = 99 WHERE name='requests'")
+        conn.execute("CREATE TABLE providers_decimal (occupied INTEGER)")
+        conn.commit()
+    with pytest.raises(sqlite3.OperationalError, match="already exists"):
+        init_db()
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("SELECT typeof(cost_usd), price_version_id FROM requests").fetchone() == ("real", 7)
+        conn.execute("DROP TABLE providers_decimal")
+        conn.commit()
+    init_db()
+    init_db()
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("SELECT cost_usd, price_version_id FROM requests").fetchall() == [("0.123456780000", 7)]
+        assert conn.execute("SELECT seq FROM sqlite_sequence WHERE name='requests'").fetchone() == (99,)
 
 
 def test_partial_usage_preserves_output_and_known_zero(monkeypatch):
@@ -106,7 +134,7 @@ def test_partial_usage_preserves_output_and_known_zero(monkeypatch):
         assert client.post(URL, headers=headers, json={"provider": "groq", "prompt": "hi"}).status_code == 200
     assert [(r["prompt_tokens"], r["completion_tokens"], r["total_tokens"], r["cost_usd"])
             for r in rows()] == [(None, 12, None, None), (None, 12, None, None),
-                                 (0, 12, None, 0.000024), (8, 12, None, 0.000032)]
+                                 (0, 12, None, "0.000024000000"), (8, 12, None, "0.000032000000")]
     history = client.get("/app/api/usage", headers=headers)
     assert history.status_code == 200
     recent = history.json()["recent"]

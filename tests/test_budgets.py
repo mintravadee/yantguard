@@ -1,4 +1,5 @@
 import sqlite3
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -104,7 +105,7 @@ def test_spending_exactly_the_limit_blocks_the_next_request():
     for usd in (0.01, 0.01, 0.12):   # adds up to 0.13999999999999999 as floats
         spend("alice", usd)
     s = budgets.budget_status("Engineering")
-    assert (s["state"], s["spent"], s["remaining"]) == ("exceeded", 0.14, 0)
+    assert (s["state"], s["spent"], s["remaining"]) == ("exceeded", Decimal("0.14"), 0)
     assert post(key).status_code == 429
 
 
@@ -115,15 +116,25 @@ def test_warning_starts_at_exactly_80_percent():
     assert budgets.budget_status("Engineering")["state"] == "warning"
 
 
-def test_smallest_stored_amount_below_the_limit_is_not_blocked():
+def test_last_trillionth_of_a_dollar_counts_toward_the_budget():
     budgets.set_budget("Engineering", 1)
-    spend("alice", 0.99999999)       # costs are stored with 8 decimals
+    spend("alice", "0.999999999999")
+    status = budgets.budget_status("Engineering")
+    assert status["state"] == "warning"
+    assert status["remaining"] == Decimal("0.000000000001")
+    spend("alice", "0.000000000001")
+    assert budgets.budget_status("Engineering")["state"] == "exceeded"
+
+
+def test_eight_decimal_amount_below_the_limit_is_not_blocked():
+    budgets.set_budget("Engineering", 1)
+    spend("alice", 0.99999999)
     assert budgets.budget_status("Engineering")["state"] == "warning"
     spend("alice", 0.00000001)
     assert budgets.budget_status("Engineering")["state"] == "exceeded"
 
 
-def test_limit_smaller_than_the_smallest_stored_amount_still_works():
+def test_a_nine_decimal_limit_still_works():
     budgets.set_budget("Engineering", 0.000000001)
     assert budgets.budget_status("Engineering")["state"] == "ok"
     spend("alice", 0.00000001)

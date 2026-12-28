@@ -3,11 +3,39 @@ import logging
 import os
 import sqlite3
 from contextlib import contextmanager
+from decimal import Decimal
 from pathlib import Path
 
 from app.paths import REPO_ROOT, data_dir  # noqa: F401  (REPO_ROOT kept for older imports)
 
 logger = logging.getLogger(__name__)
+
+
+COST_QUANTUM = Decimal("0.000000000001")
+
+
+def _stored_cost(value):
+    if value is None:
+        return None
+    return format(Decimal(str(value)).quantize(COST_QUANTUM), "f")
+
+
+class _CostSum:
+    """SQLite SUM coerces decimal text to floats. Return exact text to SQLite instead."""
+
+    def __init__(self):
+        self.total = Decimal(0)
+
+    def step(self, amount):
+        if amount is not None:
+            self.total += Decimal(amount)
+
+    def finalize(self):
+        return format(self.total, "f")
+
+
+def _decimal_order(left, right):
+    return int(Decimal(left).compare(Decimal(right)))
 
 
 def db_path() -> Path:
@@ -22,6 +50,8 @@ def get_conn():
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
+    conn.create_aggregate("cost_sum", 1, _CostSum)
+    conn.create_collation("decimal_order", _decimal_order)
     try:
         yield conn
         conn.commit()
@@ -42,7 +72,7 @@ CREATE TABLE IF NOT EXISTS requests (
     prompt_tokens     INTEGER,
     completion_tokens INTEGER,
     total_tokens      INTEGER,
-    cost_usd          REAL,            -- filled in Step 5
+    cost_usd          TEXT,            -- USD with 12 decimal places, NULL if unknown
     status_code       INTEGER NOT NULL,
     success           INTEGER NOT NULL,
     latency_ms        INTEGER,
@@ -76,7 +106,7 @@ CREATE TABLE IF NOT EXISTS users (
 -- Step 6: optional monthly spending limit per department (USD). No row = no limit.
 CREATE TABLE IF NOT EXISTS department_budgets (
     department_id     INTEGER PRIMARY KEY REFERENCES departments (id),
-    monthly_limit_usd REAL NOT NULL CHECK (monthly_limit_usd > 0)
+    monthly_limit_usd TEXT NOT NULL CHECK (CAST(monthly_limit_usd AS NUMERIC) > 0)
 );
 
 -- Step 7: security filter. Rule actions override the defaults in security.py.
@@ -181,8 +211,8 @@ CREATE TABLE IF NOT EXISTS providers (
     base_url    TEXT,
     model       TEXT,
     api_key_enc TEXT,
-    price_in    REAL,
-    price_out   REAL,
+    price_in    TEXT,
+    price_out   TEXT,
     updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     preset      TEXT   -- dashboard preset chosen when the entry was added; NULL for older rows
 );
@@ -217,6 +247,41 @@ CREATE TABLE IF NOT EXISTS api_keys (
 _checked_for_old_chats: set = set()  # database files this process has already looked at
 
 
+def _upgrade_money(conn):
+    """Use the pricing upgrade transaction so failures roll back all conversions."""
+    if conn.execute("SELECT 1 FROM governance_migrations WHERE name='decimal_usd'").fetchone():
+        return
+    conn.create_function("stored_cost", 1, _stored_cost)
+    conn.create_function("decimal_text", 1, lambda n: None if n is None else str(n))
+    for table, columns in (("requests", ("cost_usd",)), ("providers", ("price_in", "price_out")),
+                           ("department_budgets", ("monthly_limit_usd",))):
+        types = {row["name"]: row["type"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if all(types[key].upper() == "TEXT" for key in columns):
+            continue
+        # SQLite cannot change column affinity in place. Copy by name to retain
+        # IDs and price links even when older upgrades added columns out of order.
+        start = SCHEMA.index(f"CREATE TABLE IF NOT EXISTS {table} (")
+        definition = SCHEMA[start:SCHEMA.index("\n);", start) + 2]
+        conn.execute(definition.replace(f"IF NOT EXISTS {table}", f"{table}_decimal"))
+        sequence = None
+        if table == "requests":
+            sequence = conn.execute("SELECT seq FROM sqlite_sequence WHERE name='requests'").fetchone()
+        conversion = "stored_cost" if table == "requests" else "decimal_text"
+        quoted = {key: '"' + key.replace('"', '""') + '"' for key in types}
+        names = ", ".join(quoted.values())
+        values = ", ".join(f"{conversion}({name})" if key in columns else name
+                           for key, name in quoted.items())
+        conn.execute(f"INSERT INTO {table}_decimal ({names}) SELECT {values} FROM {table}")
+        conn.execute(f"DROP TABLE {table}")
+        conn.execute(f"ALTER TABLE {table}_decimal RENAME TO {table}")
+        if table == "requests":
+            conn.execute("CREATE INDEX idx_requests_created_at ON requests (created_at)")
+            # The last logged IDs may already have been deleted by retention.
+            if sequence is not None:
+                conn.execute("UPDATE sqlite_sequence SET seq=? WHERE name='requests'", (sequence[0],))
+    conn.execute("INSERT INTO governance_migrations(name) VALUES ('decimal_usd')")
+
+
 def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(SCHEMA)
@@ -229,6 +294,7 @@ def init_db() -> None:
         from app.governance.pricing_migration import upgrade
 
         upgrade(conn)
+        _upgrade_money(conn)
     _look_after_old_chats()
 
 
@@ -286,5 +352,5 @@ def log_request(
                 total_tokens, cost_usd, status_code, success, latency_ms, error, price_version_id)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (user_name, provider, model, prompt_tokens, completion_tokens,
-             total_tokens, cost_usd, status_code, int(success), latency_ms, error, price_version_id),
+             total_tokens, _stored_cost(cost_usd), status_code, int(success), latency_ms, error, price_version_id),
         )

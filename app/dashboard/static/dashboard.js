@@ -16,7 +16,21 @@ function svg(tag, attrs, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
-const money = (x) => x == null ? "-" : "$" + (Math.abs(x) < 1 ? x.toFixed(4) : x.toFixed(2));
+// API amounts are decimal strings. Sum trillionths before rounding the displayed total.
+function usdUnits(value) {
+  const text = typeof value === "number" ? value.toFixed(12) : String(value ?? 0);
+  const [whole, part = ""] = text.split(".");
+  return BigInt(whole + part.padEnd(12, "0"));
+}
+function money(value) {
+  if (value == null) return "-";
+  const units = typeof value === "bigint" ? value : usdUnits(value);
+  const cents4 = units / 100000000n, remainder = units % 100000000n;
+  const up = remainder > 50000000n || (remainder === 50000000n && cents4 % 2n === 1n);
+  const digits = String(cents4 + (up ? 1n : 0n)).padStart(5, "0");
+  return "$" + digits.slice(0, -4) + "." + digits.slice(-4);
+}
+const totalMoney = (rows, key) => rows.reduce((n, row) => n + usdUnits(row[key + "_exact"] ?? row[key]), 0n);
 const int = (x) => x == null ? "-" : Number(x).toLocaleString();
 const when = (iso) => { const d = new Date(iso); return isNaN(d) ? String(iso) : d.toLocaleString(); };
 const compact = (x) => x == null ? "-" : x < 10000 ? int(x) : Number(x).toLocaleString("en", { notation: "compact", maximumFractionDigits: 1 });
@@ -135,11 +149,10 @@ function daysCovered(daily) {     // from the first day with requests until toda
 function spendNote(list) {        // compare only departments that have a limit; money spent without one is named separately
   const limited = list.filter((b) => b.limit != null);
   if (!limited.length) return "No budgets set";
-  const sum = (rows, key) => rows.reduce((n, b) => n + (b[key] || 0), 0);
-  const without = sum(list.filter((b) => b.limit == null), "spent");
+  const without = totalMoney(list.filter((b) => b.limit == null), "spent");
   return without > 0
-    ? money(sum(limited, "spent")) + " of " + money(sum(limited, "limit")) + " budgeted, " + money(without) + " without a limit"
-    : "of " + money(sum(limited, "limit")) + " budgeted";
+    ? money(totalMoney(limited, "spent")) + " of " + money(totalMoney(limited, "limit")) + " budgeted, " + money(without) + " without a limit"
+    : "of " + money(totalMoney(limited, "limit")) + " budgeted";
 }
 function renderTiles() {
   if (!summaryData) return;
@@ -149,7 +162,7 @@ function renderTiles() {
   const period = "last " + summaryData.days + " days";
   const midnight = new Date(utcToday() + "T00:00:00Z").toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   $("tiles").replaceChildren(
-    kpiTile("Spent this month", money(budgets.reduce((n, b) => n + (b.spent || 0), 0)), spendNote(budgets)),
+    kpiTile("Spent this month", money(totalMoney(budgets, "spent")), spendNote(budgets)),
     kpiTile("Requests today", int(today), covered ? "since " + midnight + " · about " + int(Math.round(total / covered)) + " a day" : "None yet", "log"),
     kpiTile("Success rate", k.success_rate == null ? "-" : Math.round(k.success_rate) + "%", period, "usage"),
     kpiTile("Sensitive data caught", int(k.filter_masked + k.filter_blocked), int(k.filter_masked) + " hidden · " + int(k.filter_blocked) + " stopped · " + summaryData.days + " days", "security"));
@@ -210,7 +223,7 @@ function renderTodo() {
   if (summaryData && !summaryData.filter_on) rows.unshift(attentionRow("warning", "The security filter", "is off, so nothing is being checked", button("How to fix", () => showTab("security"))));
   budgets.filter((b) => b.state === "exceeded" || b.state === "warning").sort((a, b) => b.percent - a.percent).forEach((b) => {
     const text = b.state === "exceeded" ? "has used up its budget, so its requests are refused" : "has used " + Math.floor(b.percent) + "% of its budget";
-    rows.push(attentionRow("warning", b.department, text, button("Change limit", () => openLimitDialog(b.department, b.limit))));
+    rows.push(attentionRow("warning", b.department, text, button("Change limit", () => openLimitDialog(b.department, b.limit_exact ?? b.limit))));
   });
   troubled.forEach(([p, [kind, words]]) => rows.push(attentionRow("warning", p.label, kind === "failed" ? "is not working: " + words.toLowerCase() : words === "No key" ? "has no key" : "has no price, so its cost is not counted",
     button("Open", () => { openProvider = p.name; showTab("providers"); }))));
@@ -245,8 +258,8 @@ function renderUsageList() {
     fill.style.width = (top > 0 ? r[key] / top * 100 : 0) + "%"; bar.appendChild(fill);
     const words = el("span", { class: "name" }, name);
     if (users && !usage.department) words.appendChild(el("small", {}, r.department));
-    const row = el("button", { type: "button", class: "row usage-row", title: money(r.cost_usd) + " · " + plural(r.requests, "request") + " · " + plural(r.tokens, "token") });
-    row.append(words, bar, el("span", { class: "amount" }, USAGE_FORMAT[key](r[key])), icon("next"));
+    const row = el("button", { type: "button", class: "row usage-row", title: money(r.cost_usd_exact ?? r.cost_usd) + " · " + plural(r.requests, "request") + " · " + plural(r.tokens, "token") });
+    row.append(words, bar, el("span", { class: "amount" }, USAGE_FORMAT[key](r[key + "_exact"] ?? r[key])), icon("next"));
     row.addEventListener("click", () => { if (users) openRequests({ user: r.user }); else showUsage("users", r.department); });
     box.appendChild(row);
   });
@@ -261,7 +274,7 @@ function renderModels(list) {
   list.slice().sort((a, b) => b.cost_usd - a.cost_usd || b.requests - a.requests).forEach((m) => {
     const known = (providerData || []).find((p) => p.name === m.provider), row = el("div", { class: "row stat-row" }), words = el("span", { class: "name" }, m.model);
     words.appendChild(el("small", {}, (known ? known.label : m.provider) + ", " + plural(m.requests, "request")));
-    row.append(words, el("span", { class: "amount" }, money(m.cost_usd)), el("span", { class: "amount muted", title: "Average time to answer" }, seconds(m.avg_latency_ms)));
+    row.append(words, el("span", { class: "amount" }, money(m.cost_usd_exact ?? m.cost_usd)), el("span", { class: "amount muted", title: "Average time to answer" }, seconds(m.avg_latency_ms)));
     box.appendChild(row);
   });
 }
@@ -287,7 +300,7 @@ function renderResults(list) {
 function renderUsage(d) {
   const k = d.kpis;
   $("kpis").replaceChildren(
-    exactTile("Cost", money(k.cost_usd), "", "at list prices"),
+    exactTile("Cost", money(k.cost_usd_exact ?? k.cost_usd), "", "at list prices"),
     exactTile("Requests", compact(k.requests), int(k.requests), "last " + d.days + " days"),
     exactTile("Tokens", compact(k.tokens), int(k.tokens), "last " + d.days + " days"),
     exactTile("Answer time", seconds(k.avg_latency_ms), k.avg_latency_ms == null ? "" : Math.round(k.avg_latency_ms) + " ms", "average"));
@@ -459,13 +472,13 @@ function budgetBar(b) {
   bar.appendChild(fill); bar.appendChild(el("i", { class: "mark80", title: "80%" })); return bar;
 }
 function budgetRow(b) {
-  const row = el("div", { class: "row budget" }), edit = button(b.limit == null ? "Set limit" : "Edit", () => openLimitDialog(b.department, b.limit));
+  const row = el("div", { class: "row budget" }), edit = button(b.limit == null ? "Set limit" : "Edit", () => openLimitDialog(b.department, b.limit_exact ?? b.limit));
   edit.setAttribute("aria-label", (b.limit == null ? "Set" : "Edit") + " the limit of " + b.department);
   row.appendChild(el("span", { class: "name" }, b.department));
-  if (b.limit == null) row.append(el("span", { class: "muted row-main" }, "No limit"), el("span", { class: "amount" }, money(b.spent)));
+  if (b.limit == null) row.append(el("span", { class: "muted row-main" }, "No limit"), el("span", { class: "amount" }, money(b.spent_exact ?? b.spent)));
   else {
     row.append(budgetBar(b), el("span", { class: "status-" + b.state + " state" }, BUDGET_STATE[b.state] || Math.floor(b.percent) + "%"),
-      el("span", { class: "amount" }, money(b.spent) + " of " + money(b.limit)));
+      el("span", { class: "amount" }, money(b.spent_exact ?? b.spent) + " of " + money(b.limit_exact ?? b.limit)));
   }
   row.appendChild(edit); return row;
 }
@@ -507,7 +520,7 @@ function emptyChart(box, text) { box.replaceChildren(el("div", { class: "empty" 
 
 function groupDepartments(daily) {
   const totals = {};
-  daily.forEach((r) => { totals[r.department] = (totals[r.department] || 0) + r.cost_usd + r.requests * 1e-9; });
+  daily.forEach((r) => { totals[r.department] = (totals[r.department] || 0) + Number(r.cost_usd) + r.requests * 1e-9; });
   let names = Object.keys(totals).sort((a, b) => totals[b] - totals[a]);
   let keep = names;
   if (names.length > PALETTE.length) keep = names.slice(0, PALETTE.length - 1);
@@ -521,17 +534,18 @@ function renderCost(daily) {
   if (!daily.length) { emptyChart(box, "No requests in this period."); return; }
   const { order, folded } = groupDepartments(daily);
   const days = [...new Set(daily.map((r) => r.day))].sort();
-  const cell = {}; daily.forEach((r) => { const k = r.day + "|" + folded(r.department); const c = cell[k] || (cell[k] = { cost: 0, n: 0 }); c.cost += r.cost_usd; c.n += r.requests; });
-  const totals = days.map((d) => order.reduce((s, n) => s + ((cell[d + "|" + n] || {}).cost || 0), 0));
+  const cell = {}; daily.forEach((r) => { const k = r.day + "|" + folded(r.department); const c = cell[k] || (cell[k] = { cost: 0n, n: 0 }); c.cost += usdUnits(r.cost_usd_exact ?? r.cost_usd); c.n += r.requests; });
+  const totals = days.map((d) => order.reduce((s, n) => s + Number(cell[d + "|" + n]?.cost || 0n) / 1e12, 0));
   const max = niceMax(Math.max.apply(null, totals)), W = chartWidth(box), H = CHART_HEIGHT, M = { l: 56, r: 12, t: 12, b: 28 };
-  const { s, axis } = frame(W, H, M, max, (v) => "$" + (max < 1 ? v.toFixed(3) : v.toFixed(2)));
+  const { s, axis } = frame(W, H, M, max, (v) => "$" + v.toFixed(4));
   const band = (W - M.l - M.r) / days.length, bw = Math.min(30, band * 0.62);
   const xOf = (i) => M.l + band * (i + 0.5), yOf = (v) => M.t + (H - M.t - M.b) * (1 - v / max);
   days.forEach((d, i) => {
     let acc = 0;
     order.forEach((n, j) => {
       const c = cell[d + "|" + n]; if (!c || c.cost <= 0) return;
-      const y1 = yOf(acc + c.cost), y0 = yOf(acc); acc += c.cost;
+      const height = Number(c.cost) / 1e12;
+      const y1 = yOf(acc + height), y0 = yOf(acc); acc += height;
       const r = svg("rect", { x: xOf(i) - bw / 2, y: y1, width: bw, height: Math.max(y0 - y1, 1), rx: 2, fill: cssVar(PALETTE[j]), stroke: cssVar("--surface"), "stroke-width": 2 });
       r.addEventListener("mousemove", (e) => showTip(e, d + " | " + n + " | " + money(c.cost) + " | " + c.n + " requests"));
       r.addEventListener("mouseleave", hideTip); s.appendChild(r);
@@ -618,7 +632,7 @@ function reasonText(r) {                // the stored reason, with the filter's 
 function logDetails(r) {
   const box = el("div", { class: "log-details" }), reason = r.status_code === 200 ? "" : reasonText(r);
   if (reason) box.appendChild(el("p", {}, reason));
-  [["AI", [r.model, r.provider && providerLabel(r.provider)].filter(Boolean).join(", ")], ["Department", r.department], ["Cost", r.cost_usd == null ? "" : money(r.cost_usd)],
+  [["AI", [r.model, r.provider && providerLabel(r.provider)].filter(Boolean).join(", ")], ["Department", r.department], ["Cost", r.cost_usd == null ? "" : money(r.cost_usd_exact ?? r.cost_usd)],
     ["Tokens", r.tokens == null ? "" : int(r.tokens)], ["Time taken", r.latency_ms == null ? "" : seconds(r.latency_ms)], ["Sent", when(r.time)], ["HTTP code", r.status_code]]
     .filter(([, value]) => value).forEach(([label, value]) => { const cell = el("div"); cell.append(el("small", {}, label), document.createTextNode(String(value))); box.appendChild(cell); });
   return box;
@@ -627,7 +641,7 @@ function logRow(r) {
   const at = new Date(r.time), open = log.open === r.id;
   const row = el("button", { type: "button", class: "row log-row", "aria-expanded": String(open) });
   row.append(el("span", { class: "muted" }, at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })), el("i", { class: "dot " + resultKind(r), "aria-hidden": "true" }),
-    el("span", { class: "name" }, r.user), el("span", { class: "log-result" }, r.outcome), el("span", { class: "amount" }, r.cost_usd == null ? "" : money(r.cost_usd)), icon("next"));
+    el("span", { class: "name" }, r.user), el("span", { class: "log-result" }, r.outcome), el("span", { class: "amount" }, r.cost_usd == null ? "" : money(r.cost_usd_exact ?? r.cost_usd)), icon("next"));
   row.addEventListener("click", () => {
     const wasOpen = row.getAttribute("aria-expanded") === "true";
     $("log-list").querySelectorAll(".log-details").forEach((x) => x.remove());
@@ -878,8 +892,8 @@ function departmentDetails(dep, count, providers) {
       tick.addEventListener("change", () => setAccess(dep, p, tick.checked, count)); label.append(tick, document.createTextNode(" " + providerLabel(p))); return label;
     })));
   }
-  box.appendChild(detailLine("Monthly limit", dep.budget == null ? "No limit. Spent " + money(dep.spent) + " this month." : money(dep.spent) + " of " + money(dep.budget) + " used this month",
-    button(dep.budget == null ? "Set limit" : "Edit", () => openLimitDialog(dep.name, dep.budget))));
+  box.appendChild(detailLine("Monthly limit", dep.budget == null ? "No limit. Spent " + money(dep.spent_exact ?? dep.spent) + " this month." : money(dep.spent_exact ?? dep.spent) + " of " + money(dep.budget_exact ?? dep.budget) + " used this month",
+    button(dep.budget == null ? "Set limit" : "Edit", () => openLimitDialog(dep.name, dep.budget_exact ?? dep.budget))));
   return box;
 }
 function renderDepartments(d) {
@@ -893,7 +907,7 @@ function renderDepartments(d) {
     const spent = el("span", { class: "spent" });
     if (dep.budget) {
       const pct = Math.round(dep.spent / dep.budget * 1000) / 10;
-      spent.append(el("small", {}, money(dep.spent) + " of " + money(dep.budget)), budgetBar({ department: dep.name, percent: pct, state: dep.state }));
+      spent.append(el("small", {}, money(dep.spent_exact ?? dep.spent) + " of " + money(dep.budget_exact ?? dep.budget)), budgetBar({ department: dep.name, percent: pct, state: dep.state }));
     } else spent.appendChild(el("small", {}, "No limit"));
     box.append(...openRow([named(dep.name, count === 1 ? "1 person" : count + " people"), ai, spent], people.department === dep.name,
       () => { people.department = people.department === dep.name ? null : dep.name; renderDepartments(manageData); refocus(box, dep.name); }, () => departmentDetails(dep, count, d.providers), "dept-row"));
@@ -957,7 +971,7 @@ function renderProviders(list) {
     const [kind, words] = providerState(p), status = el("span", {}, words), nobody = !providerUsers(p.name).length;
     status.appendChild(el("small", { class: nobody ? "status-warning" : "" }, nobody ? "Nobody can use it yet" : p.test ? "Tested " + ago(p.test.at) : ""));
     box.append(...openRow([el("i", { class: "dot " + kind, "aria-hidden": "true" }), named(p.label, p.model || "No model"), status,
-      el("span", { class: "amount", title: "This month" }, p.month.cost_usd ? money(p.month.cost_usd) : "")], openProvider === p.name,
+      el("span", { class: "amount", title: "This month" }, Number(p.month.cost_usd) ? money(p.month.cost_usd_exact ?? p.month.cost_usd) : "")], openProvider === p.name,
     () => { openProvider = openProvider === p.name ? null : p.name; renderProviders(providerData); refocus(box, p.label); }, () => providerDetails(p), "provider-row"));
   });
 }
@@ -969,7 +983,7 @@ async function testProvider(p) {
 
 // ---- adding a provider in three steps: choose, connect, finish
 const wizard = { step: 1, preset: null, prices: {}, known: false };
-const numberOrNull = (id) => ($(id).value.trim() === "" ? null : Number($(id).value));
+const priceOrNull = (id) => $(id).value.trim() || null;
 function openProviderDialog() {
   openDialog($("provider-dialog"), $("form-provider"), $("pv-error")); $("pv-models").replaceChildren(); wizard.prices = {};
   $("pv-departments").replaceChildren(...(manageData ? manageData.departments : []).map((d) => {
@@ -1017,7 +1031,7 @@ async function connectProvider() {
   goStep(3); $("pv-found").textContent = r.message;
 }
 async function saveNewProvider() {
-  const p = wizard.preset, model = $("pv-model").value.trim(), priceIn = numberOrNull("pv-in"), priceOut = numberOrNull("pv-out");
+  const p = wizard.preset, model = $("pv-model").value.trim(), priceIn = priceOrNull("pv-in"), priceOut = priceOrNull("pv-out");
   if (!model) throw new Error("Choose a model.");
   if ((priceIn === null) !== (priceOut === null)) throw new Error("Enter both prices, or leave both empty.");
   if (priceIn === null && !wizard.known && !$("pv-unknown").checked) throw new Error("Enter the price, or tick that you do not know it yet.");
@@ -1058,7 +1072,7 @@ async function openProviderEdit(p, part) {
 }
 $("form-provider-edit").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  const p = editedProvider, key = $("pe-key").value.trim(), priceIn = numberOrNull("pe-in"), priceOut = numberOrNull("pe-out");
+  const p = editedProvider, key = $("pe-key").value.trim(), priceIn = priceOrNull("pe-in"), priceOut = priceOrNull("pe-out");
   // A price nobody typed (from the built-in list) stays that way: sending it back would mark it as entered by an admin.
   const untouched = $("pe-model").value.trim() === p.model && priceIn === p.price_in && priceOut === p.price_out && !["manual", "migration"].includes(p.price_source);
   if (editPart === "key" && !key && p.key_hint) { dialogError($("pe-error"), new Error("Paste the new key.")); return; }
@@ -1231,7 +1245,7 @@ function openLimitDialog(department, limit) {
 $("limit-cancel").addEventListener("click", () => closeDialog($("limit-dialog")));
 $("form-limit").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  const raw = $("limit-value").value.trim(), limit = raw === "" ? null : Number(raw);
+  const raw = $("limit-value").value.trim(), limit = raw || null;
   if (limit !== null && !(limit > 0)) { dialogError($("limit-error"), new Error("Enter an amount above 0, or leave it empty for no limit.")); return; }
   try {
     await post("/budgets", { department: limitDepartment, monthly_limit_usd: limit });

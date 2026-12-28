@@ -113,7 +113,7 @@ def test_migration_rollback_preserves_legacy_rows_and_new_history():
     with get_conn() as conn:
         pricing_migration.downgrade(conn)
     with get_conn() as conn:
-        assert tuple(conn.execute("SELECT price_in,price_out FROM providers WHERE name='legacy'").fetchone()) == (1.25, 2.5)
+        assert tuple(conn.execute("SELECT price_in,price_out FROM providers WHERE name='legacy'").fetchone()) == ("1.25", "2.5")
         assert conn.execute("SELECT count(*) FROM model_pricing_versions_archive WHERE provider_id='legacy'").fetchone()[0] == 2
         assert conn.execute("SELECT name FROM sqlite_master WHERE name='model_pricing_versions'").fetchone() is None
     init_db()
@@ -236,3 +236,6 @@ def test_provider_save_preserves_exact_decimal_and_actor():
     price = versions.get_price("local", "test-model")
     assert price["input_price"] == Decimal("1.123456789012345678901")
     assert price["created_by"] == "admin"
+    with get_conn() as conn:
+        stored = conn.execute("SELECT price_in FROM providers WHERE name='local'").fetchone()
+    assert stored["price_in"] == "1.123456789012345678901"

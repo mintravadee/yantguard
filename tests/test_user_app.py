@@ -97,6 +97,7 @@ def test_usage_counts_only_my_own_requests():
         assert client.post(ASK, json={"provider": "groq", "prompt": "hello"}, headers=a).status_code == 200
     assert client.post(ASK, json={"provider": "gemini", "prompt": "hello"}, headers=i).status_code == 200
     mine = client.get(USAGE, headers=a).json()
+    assert mine["month"]["cost_usd_exact"] == "0.000000000000"
     assert mine["month"]["requests"] == 2 and mine["month"]["tokens"] == 14
     assert {r["provider"] for r in mine["recent"]} == {"groq"} and len(mine["recent"]) == 2
     assert client.get(USAGE, headers=i).json()["month"]["requests"] == 1

@@ -12,9 +12,9 @@ Dashboard saves and data/prices.json imports create new versions.
 A model that is not in the table gets cost None (unknown), never a made-up 0.
 """
 import logging
-from decimal import Decimal
+from decimal import localcontext
 
-from app.governance.db import get_conn, init_db
+from app.governance.db import COST_QUANTUM, get_conn, init_db
 from app.governance.pricing_defaults import PRICES  # noqa: F401 (legacy import compatibility)
 from app.governance.pricing_imports import import_prices
 from app.governance.pricing_versions import PriceNotFound, get_price, now, timestamp
@@ -68,7 +68,7 @@ def has_price(provider, model) -> bool:
 
 
 def calculate_cost(model, prompt_tokens, completion_tokens, *, provider=None):
-    """Return cost in USD (float, 8 decimals) or None if it cannot be known."""
+    """Return cost in USD (Decimal, 12 decimals) or None if it cannot be known."""
     return quote_cost(model, prompt_tokens, completion_tokens, provider=provider)[0]
 
 
@@ -83,6 +83,9 @@ def quote_cost(model, prompt_tokens, completion_tokens, *, provider=None):
     except PriceNotFound:
         return None, None
     price_in, price_out = price["input_price"], price["output_price"]
-    cost = (Decimal(prompt_tokens) * Decimal(str(price_in))
-            + Decimal(completion_tokens) * Decimal(str(price_out))) / Decimal(1_000_000)
-    return float(round(cost, 8)), price["id"]
+    # Keep both components exact until the final request-level rounding.
+    with localcontext() as ctx:
+        ctx.prec = max(50, len(price_in.as_tuple().digits) + len(str(prompt_tokens)) + 18,
+                       len(price_out.as_tuple().digits) + len(str(completion_tokens)) + 18)
+        cost = (prompt_tokens * price_in + completion_tokens * price_out) / 1_000_000
+        return cost.quantize(COST_QUANTUM), price["id"]
