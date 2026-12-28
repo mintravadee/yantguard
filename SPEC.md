@@ -1,6 +1,6 @@
 # SPEC.md — YantGuard
 
-Status: DRAFT v0.2.2 — Last reviewed: 2026-12-28
+Status: DRAFT v0.2.3 — Last reviewed: 2026-12-28
 
 Requirements are owned by the Milestone Owner (Min), as defined in `AGENTS.md` section 1. Changes to this file follow `AGENTS.md` section 10.
 Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team decisions. AI agents must not decide them; they ask the user, and the team decides.
@@ -23,7 +23,7 @@ Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team
 - Monthly department budget enforcement and usage/cost dashboard analytics
 - Prompt security filtering (masking or blocking sensitive patterns), including custom rules set by an Admin
 - Encrypted provider key storage and admin audit logging
-- YantChat for employees, with saved chats that are stored encrypted and that only their owner can open in the app (the exception to the `AGENTS.md` section 6 rule on raw prompt text is awaiting a team decision)
+- YantChat for employees, with saved chats. Questions and titles are masked by the security filter before saving, even when the filter is switched off for sending; AI answers are not masked. Saved chats are encrypted, only their owner can open them in the app, and they are deleted 30 days after the last message, with a notice in the app (`AGENTS.md` section 6)
 - Backup of the database and its key file from the dashboard
 
 **Planned, not started**
@@ -42,7 +42,7 @@ Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team
 | Provider-specific model pricing | Partial | Prices are versioned per provider and model. `data/prices.json` supports provider-scoped entries; older global entries are copied to each provider. Built-in `PRICES` cover only the `gemini` and `groq` provider IDs, and model-prefix matching is still used when there is no exact match. |
 | Historical request cost preservation | Implemented | `requests.cost_usd` is stored at request time and never recalculated. The rates behind it are kept in `model_pricing_versions`. |
 | Pricing version history and audit references | Partial | Price versions are immutable, and `requests.price_version_id` records the version used (`NULL` for unknown costs and older rows). One version covers both input and output prices, not one per token type. Stored sources (`manual`, `prices_json`, `migration`, `fallback`) do not yet match the status values in section 3.3. |
-| Unknown pricing and invalid token usage handling | Partial | A model with no price is blocked with HTTP `403` before the provider is called. Missing `usage` is still recorded as `0` by the provider clients instead of unknown. |
+| Unknown pricing and invalid token usage handling | Partial | A model with no price is blocked with HTTP `403` before the provider is called. Missing or invalid token counts are recorded as unknown (`NULL`), and so is the cost when the input or output count is missing. Budgets do not count requests with an unknown cost (see PR-14). |
 | Concurrent request budget protection | Best effort (accepted for v1) | The budget check and the request log are not atomic, so requests already in flight can exceed the limit (section 4.1 #9). |
 | Pre-request budget validation | Implemented | `RequestLogMiddleware` checks `budget_status` before calling the provider. It returns HTTP `429` when the budget is used up, and HTTP `503` when the check fails for a department with a budget. |
 
@@ -135,7 +135,7 @@ Rules:
 
 **PR-14 Budget governance & concurrency.**
 - Preserve existing pre-request budget validation and HTTP `429` blocking when `spent >= limit`.
-- **Unknown pricing / missing usage bypass risk:** Models with no price are blocked before the request is sent. Missing `usage` is still counted as 0 tokens, so that request adds `$0` to the budget until PR-02 is implemented.
+- **Unknown pricing / missing usage bypass risk:** Models with no price are blocked before the request is sent. When the provider does not report `usage`, the cost is recorded as unknown, but the budget sum skips it, so that request still adds nothing to the department's spend.
   - **Unknown pricing enforcement policy (decided, section 4.1 #8):** block requests to any model that has no price, in every department. An unknown cost is never counted as free ($0). *Trade-off:* a new model is blocked until an Admin sets its price.
 - **Concurrent request risk:** Non-atomic check-then-act allows parallel requests to exceed remaining budget.
   - **Concurrent budget enforcement strategy (decided, section 4.1 #9):** best-effort post-request accounting in v1 (no lock). Spending may exceed the limit by at most the cost of requests already in flight; the next request after `spent >= limit` is blocked. Reservation is revisited after v1.
@@ -207,3 +207,4 @@ Proposals only. Nothing here is decided until the team marks it "Decided" and up
 | 2026-12-20 | v0.2 update: align ownership and edit policy with `AGENTS.md` v0.4 (team decides; no per-agent roles); add v1 decision table (section 4.1); decided #1, #4, #6, #7, #8, #9, #10 and updated PR-02, PR-08, PR-13, PR-14, section 3.5 | Min |
 | 2026-12-27 | v0.2.1: updated the implementation status (section 3.0), PR-14 risk notes, and the overview and scope to match version 0.4.0; no requirement or decision changed | Min |
 | 2026-12-28 | v0.2.2 draft: update PR-08 and section 4.1 #6 to propose 10 vs 12 stored decimals, preserve `price_per_1M` precision, and sum from stored values before 4-decimal display rounding; note current 8-decimal code baseline in section 3.0 | Min |
+| 2026-12-28 | v0.2.3: saved-chat rule decided by the team (section 2); updated the status of missing token usage in section 3.0 and the PR-14 risk note to match the code; no pricing requirement or decision changed | Min / Jin |

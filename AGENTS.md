@@ -1,6 +1,6 @@
 # AGENTS.md — YantGuard
 
-Status: ACTIVE v0.4.1.2 — Last reviewed: 2026-12-27
+Status: ACTIVE v0.4.1.3 — Last reviewed: 2026-12-28
 
 Read this file and `SPEC.md` before any work. If they conflict with each other or with a chat instruction, STOP and ask.
 This file applies to every AI tool. Personal or tool-specific files may add detail but NEVER relax these rules.
@@ -154,7 +154,7 @@ Before approval you may only read files and run read-only commands: `ls`, `cat`,
 - **NEVER** guess or invent file paths, dependencies, APIs, config values, or prices. Verify in the repo first, or say it cannot be verified.
 - **NEVER** add a dependency, framework, or service without approval.
 - **NEVER** hardcode, log, print, paste, or commit secrets, `.env`, keys, or tokens. If one is exposed, tell the user to rotate it.
-- **NEVER** store or log raw prompt text. Provider keys stay encrypted.
+- **NEVER** store or log raw prompt text (text before the security filter). Exception: YantChat may save chats if questions and titles are masked first, everything is encrypted, only the owner can open them, and they are deleted 30 days after the last message. Logs never contain chat text. Provider keys stay encrypted.
 - Parameterized SQL only. Validate external input.
 - Ruff: no unsafe fixes and no `# noqa` without a one-line reason. Check `git diff` after any autofix.
 - **NEVER** make CI pass by weakening it: no editing `.github/workflows/ci.yml` to skip a job, drop an OS, add `continue-on-error`, or narrow the test selection, and no `pytest.mark.skip` added to a failing test. Fix the cause. Changes to the workflow itself are their own PR, explained in the plan.
@@ -213,3 +213,4 @@ Same correctness and safety, fewer tokens. Sections 3 and 6 always win.
 | 2026-12-20 | v0.4.1: [PM DECISION] items are team decisions | Min |
 | 2026-12-21 | v0.4.1.1: section 5 branch model (personal branches, `merge-check` 3-step flow, short `fix/` `feat/` `docs/` `chore/` branches, sync with `--ff-only`, merge commits; `merge-check` only for combining `min` + `jin` while standalone PRs resolve conflicts on their own branch; `merge-check` step 1 checks commit IDs), section 2 `docs/ARCHITECTURE.md` path fixed, Windows test note, Windows check summary with Jin sync reminder after every merge (sections 5 and 7), section 9 updated to match | Min |
 | 2026-12-27 | v0.4.1.2: commit authors are humans only, no AI co-author lines or PR footers (section 5) | Min / Jin |
+| 2026-12-28 | v0.4.1.3: rule for saved YantChat chats: masked, encrypted, owner-only, deleted after 30 days (section 6) | Min / Jin |
