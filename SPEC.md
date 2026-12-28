@@ -1,6 +1,6 @@
 # SPEC.md — YantGuard
 
-Status: DRAFT v0.2.3 — Last reviewed: 2026-12-28
+Status: DRAFT v0.2.4 — Last reviewed: 2026-12-28
 
 Requirements are owned by the Milestone Owner (Min), as defined in `AGENTS.md` section 1. Changes to this file follow `AGENTS.md` section 10.
 Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team decisions. AI agents must not decide them; they ask the user, and the team decides.
@@ -112,7 +112,7 @@ Rules:
 
 **PR-08 Cost calculation & storage.**
 - Cost = `(token_count * price_per_1M) / 1,000,000`, per token type, summed using `Decimal` (never floating point) and stored without float drift (exact decimal string or scaled integer). `price_per_1M` keeps its exact `Decimal` precision as entered or imported (not truncated to 2 decimal places).
-- Rounding rule (previous v1 decision: store 8 decimal places, display 4; **pending revision** in section 4.1 #6): **[PM DECISION]** choose **10** decimal places (exact down to 1 token for 4-decimal per-1M rates such as cached/batch discounts) or **12** decimal places (also exact down to 1 token for 6-decimal per-1M rates such as OpenRouter-style prices). All totals (usage history, reports, and department budgets) must sum from the stored values before rounding to 4 decimal places for display.
+- Rounding rule (section 4.1 #6): store each known request cost in USD to 12 decimal places. Sum the stored amounts for usage history, reports, and department budgets before rounding to 4 decimal places for display.
 - Acceptance: for known inputs and expected outputs (section 3.7), the calculated cost matches `Decimal` arithmetic exactly.
 - Acceptance: a displayed aggregate equals the sum of stored `Decimal` values rounded to 4 decimal places (never the sum of rounded display values).
 - Acceptance: a `price_per_1M` rate with more than 2 decimal places (e.g. `0.003` or `0.0375`) is stored and applied without truncating to 2 decimal places.
@@ -175,7 +175,7 @@ Estimating tokens before a request is not exact. Only OpenAI-family tokenizers a
 
 1. Cached/reasoning token pricing in the first version? (Decided, see 4.1 #1)
 2. Manual sync only, or scheduled sync too?
-3. Rounding and decimal places? (Previous v1 decision: 8 stored / 4 displayed; revision to 10 or 12 pending, see 4.1 #6)
+3. Rounding and decimal places? (Decided: store 12, display 4, see 4.1 #6)
 4. Single currency or multi-currency? (Decided, see 4.1 #7)
 5. Track subscription/quota usage in the first version?
 6. Pre-request cost blocking or warning in scope? (Decided, see 4.1 #4)
@@ -192,7 +192,7 @@ Proposals only. Nothing here is decided until the team marks it "Decided" and up
 | 3 | Track subscription/quota usage | PR-11 | Defer. v1 tracks API cost only. | Pending |
 | 4 | Pre-request cost blocking or warning | 3.5 | Defer. Keep the existing budget check (HTTP `429` when `spent >= limit`). | Decided |
 | 5 | Roles besides Admin for prices | Section 4 | Defer. Admin only views and edits prices. | Pending |
-| 6 | Rounding and decimal places | PR-08 | Previous v1 decision: store 8, display 4. **Draft revision:** preserve `price_per_1M` precision (do not truncate to 2 decimals); sum all totals from stored `Decimal` values before rounding to 4 decimals for display; choose **10** (exact for 4-decimal per-1M rates down to 1 token; scaled integer `10^10` fits ~USD 922M in signed 64-bit SQLite integer) or **12** (exact for 6-decimal per-1M rates down to 1 token; scaled integer `10^12` fits ~USD 9.2M unless stored as exact `TEXT` decimal string). | Pending |
+| 6 | Rounding and decimal places | PR-08 | Preserve the full precision of each per-million rate. Store request costs to 12 decimal places and sum stored amounts before displaying costs to 4 decimal places. | Decided |
 | 7 | Currency | PR-13 | USD only; store `currency` on every record. | Decided |
 | 8 | Unknown pricing enforcement | PR-14 | (A) Block requests to any model that has no price, in every department. An unknown cost is never counted as free ($0). | Decided |
 | 9 | Concurrent budget enforcement | PR-14 | (B) Best-effort post-request accounting. v1 may exceed the limit by at most the cost of requests already in flight; revisit reservation after v1. | Decided |
@@ -208,3 +208,4 @@ Proposals only. Nothing here is decided until the team marks it "Decided" and up
 | 2026-12-27 | v0.2.1: updated the implementation status (section 3.0), PR-14 risk notes, and the overview and scope to match version 0.4.0; no requirement or decision changed | Min |
 | 2026-12-28 | v0.2.2 draft: update PR-08 and section 4.1 #6 to propose 10 vs 12 stored decimals, preserve `price_per_1M` precision, and sum from stored values before 4-decimal display rounding; note current 8-decimal code baseline in section 3.0 | Min |
 | 2026-12-28 | v0.2.3: saved-chat rule decided by the team (section 2); updated the status of missing token usage in section 3.0 and the PR-14 risk note to match the code; no pricing requirement or decision changed | Min / Jin |
+| 2026-12-28 | v0.2.4: confirmed 12 decimal places for request costs and 4 for display (PR-08, section 4.1 #6) | Approved by Min |
