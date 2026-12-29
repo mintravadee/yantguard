@@ -216,6 +216,15 @@ def test_answers_are_built_from_text_nodes_never_html():
         assert banned not in js, banned
 
 
+def test_regenerate_never_replaces_an_older_answer_after_a_failed_save():
+    """CI has no browser, so this only checks that the page sends replace_last when its last answer was saved."""
+    js = (Path(__file__).resolve().parent.parent / "app" / "userapp" / "static" / "app.js").read_text(encoding="utf-8")
+    save = js.split("async function saveExchange", 1)[1].split("\n}", 1)[0]
+    assert "replace_last: !!(replace && currentChatId && lastSaved)" in save
+    done, failed = save.split("catch (e)", 1)
+    assert "lastSaved = true" in done and "lastSaved = false" in failed
+
+
 def test_me_tells_the_page_the_prompt_limits():
     from app.gateway.schemas import MAX_PROMPT_CHARS
     limits = client.get(ME, headers=key("alice")).json()["limits"]

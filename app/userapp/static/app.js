@@ -354,7 +354,7 @@ function bubble(kind, text, note, filter) {
 function growPrompt() { const t = $("prompt"); t.style.height = "auto"; t.style.height = Math.min(200, t.scrollHeight) + "px"; }
 function resetChat() {
   chat = []; $("messages").replaceChildren(); showAskError(""); $("prompt").value = ""; setCount();
-  $("chat-title").textContent = "New chat"; lastQuestion = ""; currentChatId = null; keepShown = false; growPrompt(); syncWelcome();
+  $("chat-title").textContent = "New chat"; lastQuestion = ""; currentChatId = null; lastSaved = true; keepShown = false; growPrompt(); syncWelcome();
   setReplaceNext(false); syncLastActions();
   if (typeof renderChatList === "function") renderChatList();
 }
@@ -377,6 +377,7 @@ document.querySelectorAll(".example").forEach((b) => b.addEventListener("click",
 
 // ---------------------------------------------------------------- saved chats (kept on the company server, yours only)
 let currentChatId = null, chatList = [];
+let lastSaved = true;     // false: the last answer on screen is not in the saved chat, so it must not replace an older one
 let keepDays = 30, warnDays = 7, keepShown = false;   // the server sends the real numbers (see enter)
 
 // Whole calendar days until the chat is deleted, or null when that is still far away.
@@ -494,9 +495,9 @@ async function saveExchange(question, r, replace) {
     const out = await call("/app/api/chats/save", { method: "POST", body: JSON.stringify({
       chat_id: currentChatId, question, answer: r.answer,   // the server makes the title from the question
       provider: r.provider, model: r.model, tokens: r.usage?.total_tokens ?? null,
-      replace_last: !!(replace && currentChatId) }) });
-    currentChatId = out.chat_id;
-  } catch (e) { showAskError("The answer is on your screen, but it was not saved. " + (e instanceof TypeError ? explain(e) : e.message)); }
+      replace_last: !!(replace && currentChatId && lastSaved) }) });
+    currentChatId = out.chat_id; lastSaved = true;
+  } catch (e) { lastSaved = false; showAskError("The answer is on your screen, but it was not saved. " + (e instanceof TypeError ? explain(e) : e.message)); }
   await loadChats();
 }
 $("chat-search").addEventListener("input", renderChatList);
