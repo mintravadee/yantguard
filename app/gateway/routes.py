@@ -27,7 +27,18 @@ router = APIRouter(
 NO_CREDIT_CODES = {"insufficient_quota", "billing_not_active", "insufficient_balance", "credit_exhausted"}
 
 
-def provider_http_error(provider: str, status_code: int, reason: str | None = None) -> HTTPException:
+def _slow_error(label: str) -> HTTPException:
+    return HTTPException(status_code=504, detail=f"{label} took too long to answer. Try again.")
+
+
+def _unreachable_error(label: str, local: bool) -> HTTPException:
+    fix = ("Check that it is running and the base URL is correct." if local else
+           "Check your internet, VPN, proxy or firewall.")
+    return HTTPException(status_code=502, detail=f"Could not reach {label}. {fix}")
+
+
+def provider_http_error(provider: str, status_code: int, reason: str | None = None,
+                        label: str | None = None) -> HTTPException:
     """Explain provider failures without returning their raw messages or keys."""
     name = provider.capitalize()
     if status_code == 429 and reason in NO_CREDIT_CODES:
@@ -69,7 +80,7 @@ def provider_http_error(provider: str, status_code: int, reason: str | None = No
         )
 
     if status_code in (408, 504):
-        return HTTPException(status_code=504, detail="AI provider timed out")
+        return _slow_error(label or name)
 
     if status_code == 503:
         return HTTPException(
@@ -119,6 +130,9 @@ async def gateway_request(request: GatewayRequest) -> GatewayResponse:
     if not api_key and not (custom and custom["local"]):
         raise HTTPException(status_code=503, detail="Provider not configured")
 
+    label = (custom and custom["label"]) or request.provider.capitalize()
+    local = bool(custom and custom["local"])
+
     if request.provider == "gemini":
         try:
             gemini_client.get_timeout_seconds()
@@ -153,16 +167,18 @@ async def gateway_request(request: GatewayRequest) -> GatewayResponse:
 
         return GatewayResponse(**result)
 
-    except (asyncio.TimeoutError, httpx.TimeoutException, APITimeoutError):
+    except (asyncio.TimeoutError, httpx.TimeoutException, APITimeoutError) as exc:
+        # Groq raises APITimeoutError for both cases; its cause says which one it was.
+        cause = exc.__cause__ if isinstance(exc, APITimeoutError) else exc
+        if isinstance(cause, httpx.ConnectTimeout):
+            logger.warning("Could not connect to AI provider %s", request.provider)
+            raise _unreachable_error(label, local) from None
         logger.warning("AI provider %s timed out", request.provider)
-        raise HTTPException(
-            status_code=504,
-            detail="AI provider timed out",
-        ) from None
+        raise _slow_error(label) from None
 
     except openai_compat.ProviderStatusError as exc:
         logger.warning("AI provider %s returned HTTP %s %s", request.provider, exc.status_code, exc.reason or "")
-        raise provider_http_error(request.provider, exc.status_code, exc.reason) from None
+        raise provider_http_error(request.provider, exc.status_code, exc.reason, label) from None
 
     except (GeminiAPIError, APIStatusError) as exc:
         status_code = exc.code if isinstance(exc, GeminiAPIError) else exc.status_code
@@ -171,10 +187,7 @@ async def gateway_request(request: GatewayRequest) -> GatewayResponse:
 
     except (httpx.RequestError, APIConnectionError):
         logger.warning("Could not connect to AI provider %s", request.provider)
-        raise HTTPException(
-            status_code=502,
-            detail="Could not connect to the AI provider. Check network access and proxy settings.",
-        ) from None
+        raise _unreachable_error(label, local) from None
 
     except Exception as exc:
         logger.warning(

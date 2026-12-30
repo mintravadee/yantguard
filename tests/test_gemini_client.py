@@ -106,6 +106,46 @@ def test_gemini_recovers_from_transport_error(mock_gemini_http, error_class, cap
     assert "Private prompt" not in caplog.text
 
 
+@pytest.mark.parametrize("setting, connect, read", [("20", 4.0, 20.0), ("42", 4.0, 42.0), ("2", 1.8, 2.0)])
+def test_gemini_sends_its_timeouts_with_every_request(mock_gemini_http, monkeypatch, setting, connect, read):
+    """Issue #62: the SDK sends timeout=None with each request, which switched our limits off."""
+    seen = []
+
+    def handler(request):
+        seen.append(dict(request.extensions["timeout"]))
+        return httpx.Response(503 if len(seen) == 1 else 200, json=SUCCESS)
+
+    mock_gemini_http(handler)
+    monkeypatch.setenv("GEMINI_TIMEOUT_SECONDS", setting)
+    with TestClient(app) as client:
+        response = client.post(URL, json={"provider": "gemini", "prompt": "Hello"})
+
+    assert response.status_code == 200
+    assert len(seen) == 2   # the retry has the same limits
+    for timeout in seen:
+        assert timeout == pytest.approx({"connect": connect, "read": read, "write": read, "pool": read})
+
+
+def test_gemini_stalled_connection_is_retried_when_the_timeout_is_short(mock_gemini_http, monkeypatch):
+    """The connect limit must end before the whole attempt does, or the stall looks like a slow answer."""
+    requests = []
+
+    async def handler(request):
+        requests.append(request)
+        limit = request.extensions["timeout"]["connect"]
+        await (asyncio.Future() if limit is None else asyncio.sleep(limit))
+        raise httpx.ConnectTimeout("stalled", request=request)
+
+    mock_gemini_http(handler)
+    monkeypatch.setenv("GEMINI_TIMEOUT_SECONDS", "2")
+    with TestClient(app) as client:
+        response = client.post(URL, json={"provider": "gemini", "prompt": "Hello"})
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == "Could not reach Gemini. Check your internet, VPN, proxy or firewall."
+    assert len(requests) == 2
+
+
 @pytest.mark.parametrize("upstream_status", [408, 504, None], ids=["408", "504", "read-timeout"])
 def test_gemini_does_not_retry_upstream_timeouts(mock_gemini_http, upstream_status):
     requests = []
@@ -121,7 +161,7 @@ def test_gemini_does_not_retry_upstream_timeouts(mock_gemini_http, upstream_stat
         response = client.post(URL, json={"provider": "gemini", "prompt": "Hello"})
 
     assert response.status_code == 504
-    assert response.json()["detail"] == "AI provider timed out"
+    assert response.json()["detail"] == "Gemini took too long to answer. Try again."
     assert len(requests) == 1
     assert all(client.is_closed for client in http_clients)
 
