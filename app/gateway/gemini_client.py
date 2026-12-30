@@ -40,6 +40,18 @@ async def _close(client):
         client.close()
 
 
+def _set_timeouts(timeout_seconds: float):
+    """The SDK sends timeout=None with every request, which overrides the client's own timeout (#62)."""
+    # Connecting must fail before retry.run() ends the attempt, or a stall looks like a slow answer.
+    connect = min(retry.CONNECT_TIMEOUT_SECONDS, timeout_seconds * 0.9)
+    timeout = httpx.Timeout(timeout_seconds, connect=connect).as_dict()
+
+    async def hook(request: httpx.Request) -> None:
+        request.extensions["timeout"] = dict(timeout)
+
+    return hook
+
+
 def _get_client(api_key: str, timeout_seconds: float) -> genai.Client:
     """Create the client once and reuse it (keeps connections alive)."""
     global _client, _client_key
@@ -51,12 +63,7 @@ def _get_client(api_key: str, timeout_seconds: float) -> genai.Client:
         _client = genai.Client(
             api_key=api_key,
             http_options=types.HttpOptions(
-                async_client_args={
-                    "timeout": httpx.Timeout(
-                        timeout_seconds,
-                        connect=min(retry.CONNECT_TIMEOUT_SECONDS, timeout_seconds),
-                    ),
-                },
+                async_client_args={"event_hooks": {"request": [_set_timeouts(timeout_seconds)]}},
                 retry_options=types.HttpRetryOptions(attempts=1),  # we retry ourselves
             ),
         )

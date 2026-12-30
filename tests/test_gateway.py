@@ -7,10 +7,11 @@ from fastapi.testclient import TestClient
 from google.genai.errors import ClientError, ServerError
 from groq import APIConnectionError, APIStatusError, APITimeoutError
 
-from app.gateway import gemini_client, groq_client
+from app.gateway import gemini_client, groq_client, retry
 from app.gateway.schemas import MAX_PROMPT_CHARS
 from app.governance.db import get_conn
 from app.main import app
+from tests.provider_helpers import API
 
 client = TestClient(app)
 URL = "/api/gateway/request"
@@ -274,7 +275,7 @@ def test_provider_timeout(monkeypatch, provider):
 
     assert response.status_code == 504
     assert response.json()["detail"] == (
-        "AI provider timed out"
+        f"{provider.capitalize()} took too long to answer. Try again."
     )
 
 
@@ -368,7 +369,8 @@ def test_invalid_json():
         (429, 429, "rate limit or quota exceeded"),
         (500, 502, "AI provider request failed"),
         (503, 503, "temporarily unavailable"),
-        (504, 504, "AI provider timed out"),
+        (408, 504, "{name} took too long to answer. Try again."),
+        (504, 504, "{name} took too long to answer. Try again."),
     ],
 )
 def test_provider_api_errors(
@@ -399,7 +401,7 @@ def test_provider_api_errors(
     response = client.post(URL, json={"provider": provider, "prompt": "Hello"})
 
     assert response.status_code == expected_status
-    assert detail_fragment in response.json()["detail"]
+    assert detail_fragment.format(name=provider.capitalize()) in response.json()["detail"]
     assert secret not in response.text + caplog.text
     assert "Private prompt" not in response.text + caplog.text
     assert f"{provider} returned HTTP {upstream_status}" in caplog.text
@@ -430,6 +432,59 @@ def test_provider_transport_errors(monkeypatch, caplog, provider, failure):
     response = client.post(URL, json={"provider": provider, "prompt": "Hello"})
 
     assert response.status_code == (504 if failure == "timeout" else 502)
-    assert ("timed out" if failure == "timeout" else "Could not connect") in response.json()["detail"]
+    name = provider.capitalize()
+    assert response.json()["detail"] == (
+        f"{name} took too long to answer. Try again." if failure == "timeout"
+        else f"Could not reach {name}. Check your internet, VPN, proxy or firewall."
+    )
     assert secret not in response.text + caplog.text
     assert "Private prompt" not in response.text + caplog.text
+
+
+CHECK_NETWORK = "Check your internet, VPN, proxy or firewall."
+CHECK_LOCAL = "Check that it is running and the base URL is correct."
+KEY = "SECRET-TEST-API-KEY-1234"
+
+
+@pytest.mark.parametrize("settings, name, fix", [
+    ({"name": "gemini", "api_key": KEY}, "Gemini", CHECK_NETWORK),
+    ({"name": "groq", "api_key": KEY}, "Groq", CHECK_NETWORK),
+    ({"name": "acme", "label": "Acme AI", "base_url": "https://ai.example.com/v1", "model": "m1", "api_key": KEY,
+      "price_in": 1, "price_out": 2}, "Acme AI", CHECK_NETWORK),
+    ({"name": "ollama", "label": "Office Ollama", "base_url": "http://127.0.0.1:11434/v1", "model": "m1",
+      "price_in": 1, "price_out": 2}, "Office Ollama", CHECK_LOCAL),
+], ids=["gemini", "groq", "custom-cloud", "local"])
+@pytest.mark.parametrize("failure, attempts", [
+    (httpx.ConnectTimeout, 2), (httpx.ConnectError, 2), (httpx.ReadTimeout, 1), (408, 1), (504, 1),
+], ids=["connect-timeout", "connect-error", "read-timeout", "http-408", "http-504"])
+def test_connection_and_slow_answer_messages(admin, monkeypatch, caplog, settings, name, fix, failure, attempts):
+    """Issue #62: the real clients run; only the network underneath them fails."""
+    calls = []
+
+    async def failing_network(self, request):
+        calls.append(request)
+        if isinstance(failure, int):
+            return httpx.Response(failure, json={"error": {"message": f"Private prompt {KEY}"}}, request=request)
+        raise failure(f"Private prompt {KEY}", request=request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", failing_network)
+    monkeypatch.setattr(retry, "RETRY_DELAY_MIN_SECONDS", 0)
+    monkeypatch.setattr(retry, "RETRY_DELAY_MAX_SECONDS", 0)
+    unreachable = failure in (httpx.ConnectTimeout, httpx.ConnectError)
+    status = 502 if unreachable else 504
+    message = f"Could not reach {name}. {fix}" if unreachable else f"{name} took too long to answer. Try again."
+
+    with admin:   # closes the Gemini client at the end
+        assert admin.post(f"{API}/providers", json=settings).status_code == 200
+        response = admin.post(URL, json={"provider": settings["name"], "prompt": "Private prompt"})
+        assert (response.status_code, response.json()["detail"]) == (status, message)
+        assert len(calls) == attempts
+
+        tested = admin.post(f"{API}/providers/{settings['name']}/test", json={}).json()
+        assert (tested["ok"], tested["status"], tested["message"]) == (False, status, message)
+        listed = admin.get(f"{API}/providers").json()["providers"]
+        saved = next(p["test"] for p in listed if p["name"] == settings["name"])
+        assert saved["result"] == ("Cannot be reached" if unreachable else "Too slow")
+
+    shown = response.text + str(tested) + caplog.text
+    assert KEY not in shown and "Private prompt" not in shown

@@ -491,7 +491,7 @@ def delete_provider(name: str, admin: dict = Depends(current_admin)):
 # (part of the gateway's explanation, what the list shows)
 TEST_RESULTS = [("rejected the API key", "Key rejected"), ("payment is required", "No credit left"),
                 ("rate limit or quota", "Busy or out of quota"), ("model was not found", "Model not found"),
-                ("timed out", "Too slow"), ("Could not connect", "Cannot be reached")]
+                ("took too long to answer", "Too slow"), ("Could not reach", "Cannot be reached")]
 
 
 def _test_result(message: str) -> str:
