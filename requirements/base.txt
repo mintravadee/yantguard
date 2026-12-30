@@ -12,9 +12,9 @@ pydantic>=2.13
 cryptography>=44
 
 # AI Gateway
-httpx>=0.28
-google-genai>=1.47
-groq>=1.0
+httpx==0.29.0
+google-genai==3.6.1
+groq==1.7.0
 tenacity>=9.1
 
 # Testing
