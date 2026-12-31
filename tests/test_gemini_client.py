@@ -5,7 +5,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.gateway import gemini_client
+from app.gateway import gemini_client, model_list
 from app.main import app
 
 SUCCESS = {
@@ -280,3 +280,30 @@ def test_gemini_client_always_uses_httpx(monkeypatch, backend):
         assert isinstance(client._api_client._async_httpx_client, httpx.AsyncClient)
     finally:
         asyncio.run(gemini_client._close(client))
+
+
+@pytest.mark.parametrize("sdk_version", [None, "v1alpha"])
+def test_model_list_uses_the_same_api_version_as_the_gateway(mock_gemini_http, monkeypatch, sdk_version):
+    """A model that only another version serves can be listed and chosen, but every request to it returns 404."""
+    monkeypatch.delenv("GOOGLE_GENAI_API_VERSION", raising=False)
+    if sdk_version:
+        monkeypatch.setenv("GOOGLE_GENAI_API_VERSION", sdk_version)
+    monkeypatch.setattr(gemini_client, "_client", None)
+    monkeypatch.setattr(gemini_client, "_client_key", None)
+    called, listed = [], []
+
+    def answer(request):
+        called.append(request.url)
+        return httpx.Response(200, json=SUCCESS)
+
+    def models(request):
+        listed.append(request.url)
+        return httpx.Response(200, json={"models": []})
+
+    mock_gemini_http(answer)
+    asyncio.run(gemini_client.generate("hello"))
+    asyncio.run(model_list.list_models(name="gemini", base_url=None, api_key="test-key",
+                                       transport=httpx.MockTransport(models)))
+
+    assert listed[0].host == called[0].host
+    assert listed[0].path.split("/")[1] == called[0].path.split("/")[1]
