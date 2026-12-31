@@ -4,10 +4,11 @@ The key is only sent to the provider it belongs to and is never stored or logged
 """
 import httpx
 
+from app.gateway.gemini_client import API_VERSION
 from app.gateway.openai_compat import ProviderStatusError
 from app.governance.providers import normalize_base_url
 
-GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200"
+GEMINI_URL = f"https://generativelanguage.googleapis.com/{API_VERSION}/models?pageSize=200"
 GROQ_BASE = "https://api.groq.com/openai/v1"
 SKIP = ("tts", "live", "image", "audio", "embedding", "transcribe", "veo", "imagen", "aqa", "robotics")
 LIMIT = 200

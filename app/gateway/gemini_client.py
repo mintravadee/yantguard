@@ -10,6 +10,8 @@ from app.gateway import retry
 from app.gateway.usage import normalize_usage
 
 MAX_OUTPUT_TOKENS = 1024
+# model_list.py uses it too: some models exist in one version only, so listing another one offers models that fail.
+API_VERSION = "v1"
 
 _client: genai.Client | None = None
 _client_key: tuple | None = None
@@ -63,6 +65,7 @@ def _get_client(api_key: str, timeout_seconds: float) -> genai.Client:
         _client = genai.Client(
             api_key=api_key,
             http_options=types.HttpOptions(
+                api_version=API_VERSION,
                 async_client_args={"event_hooks": {"request": [_set_timeouts(timeout_seconds)]}},
                 retry_options=types.HttpRetryOptions(attempts=1),  # we retry ourselves
             ),
