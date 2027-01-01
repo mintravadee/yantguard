@@ -47,10 +47,11 @@ One line per request, newest first and grouped by day: time, user, result, cost.
 - Every sync, approval, rejection, cancellation and "Keep using" is in the admin activity. API: `GET /dashboard/api/prices`, and `POST` to `/prices/sync`, `/prices/{id}/approve`, `/prices/{id}/reject`, `/prices/{id}/cancel` and `/prices/{id}/keep`.
 
 ## Price history
-- Every price change, newest first: when, model and provider, old price, new price, type (Your price, Synced price or Built-in price) and who did it. Nothing can be edited here.
+- Every price change, newest first unless you choose another order: when, model and provider, old price, new price, type (Your price, Synced price or Built-in price) and who did it. Nothing can be edited here.
+- **Period** shows All time, Today, or the last 7, 30 or 365 days, in the time zone of the computer. **Newest first** / **Oldest first** sorts by date; a column title sorts by that column.
 - Models and providers that are no longer used stay in the list. The built-in prices a new install starts with are not changes; they appear as the old price when they are replaced.
 - "No price" means the price ended without another one, so requests to that model were blocked. "By" is "-" for prices imported from a file, and when an own price was cleared without another one; the admin activity in Settings still shows who saved the provider.
-- The page reads `GET /dashboard/api/price-history` (`price_changes()` in `app/governance/pricing_versions.py`) and lists the newest 1,000 changes.
+- The page reads `GET /dashboard/api/price-history` (`price_changes()` in `app/governance/pricing_versions.py`) and lists the newest 1,000 changes. Search and Period only look at those.
 
 ## Security
 - **Filter status:** on, or a red warning when `YANTGUARD_FILTER=false` switches it off for the whole server. The Overview shows the same warning.
@@ -65,7 +66,7 @@ One line per request, newest first and grouped by day: time, user, result, cost.
 Explanations sit behind small **?** buttons next to headings (hover or click). Adding things is done with buttons and small dialogs: **+ Add user** and **+ Add department**. A new install shows a three-step **Get started** card on the Overview (provider, department, user); it disappears when all three are done. Empty lists show a button for the next step.
 
 ## Tables
-The Price history table has sortable headers (click twice to reverse) and a search box, and opens 25 rows at a time ("Show more"). Search and sort survive a refresh.
+The Price history table has sortable headers (click twice to reverse), a search box, and choices for period and order, and opens 25 rows at a time ("Show more"). They survive a refresh of the data.
 
 ## Safety and feedback
 - Everything that takes something away (access, a provider, a key, a password, a sign-up request) asks first in a dialog (Cancel is the default; Esc cancels).

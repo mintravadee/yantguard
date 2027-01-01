@@ -190,8 +190,22 @@
 
   <section id="tab-prices" class="tab" hidden>
     <section class="card">
-      <div class="card-head"><p class="muted note">Every price change, newest first. Prices are USD per 1M tokens.</p>
-        <div class="log-filters"><input id="history-search" type="search" placeholder="Search" aria-label="Search price history" maxlength="80"></div>
+      <div class="card-head"><p class="muted note">Every price change. Prices are USD per 1M tokens.</p>
+        <div class="log-filters">
+          <input id="history-search" type="search" placeholder="Search" aria-label="Search price history" maxlength="80">
+          <select id="history-period" aria-label="Period">
+            <option value="">All time</option>
+            <option value="today">Today</option>
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="365">Last 365 days</option>
+          </select>
+          <select id="history-sort" aria-label="Sort by date">
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="" hidden>By column</option>
+          </select>
+        </div>
       </div>
       <div id="price-history"></div>
     </section>

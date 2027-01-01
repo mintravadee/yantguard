@@ -1252,14 +1252,19 @@ function historyRow(c) {
   HISTORY.forEach(([title, text]) => { const cell = el("td", {}, text(c)); if (title === "Model") cell.appendChild(el("small", {}, providerLabel(c.provider))); row.appendChild(cell); });
   return row;
 }
+function historySince(period) {                     // in the time zone of this computer
+  if (period === "today") return new Date().setHours(0, 0, 0, 0);
+  return period ? Date.now() - Number(period) * 86400000 : -Infinity;
+}
 function renderPriceHistory() {
   const box = $("price-history"), d = priceLog.data, q = $("history-search").value.trim().toLowerCase(); if (!d) return;
-  box.replaceChildren(); $("history-search").hidden = !d.changes.length;
+  box.replaceChildren(); ["history-search", "history-period", "history-sort"].forEach((id) => { $(id).hidden = !d.changes.length; });
+  $("history-sort").value = priceLog.column ? "" : priceLog.down ? "newest" : "oldest";      // a column title can change the order too
   if (!d.changes.length) { box.appendChild(emptyState("No price has been changed yet.")); return; }
-  const key = HISTORY[priceLog.column][2], way = priceLog.down ? -1 : 1;
-  const found = d.changes.filter((c) => [c.model, providerLabel(c.provider), priceType(c), c.by || ""].some((x) => x.toLowerCase().includes(q)))
+  const key = HISTORY[priceLog.column][2], way = priceLog.down ? -1 : 1, since = historySince($("history-period").value);
+  const found = d.changes.filter((c) => Date.parse(c.at) >= since && [c.model, providerLabel(c.provider), priceType(c), c.by || ""].some((x) => x.toLowerCase().includes(q)))
     .sort((a, b) => way * compareKeys(key(a), key(b)) || Date.parse(b.at) - Date.parse(a.at));
-  if (!found.length) { box.appendChild(emptyAction("Nothing matches.", "Clear", () => { $("history-search").value = ""; renderPriceHistory(); })); return; }
+  if (!found.length) { box.appendChild(emptyAction("Nothing matches.", "Clear", () => { $("history-search").value = ""; $("history-period").value = ""; renderPriceHistory(); })); return; }
   const scroll = el("div", { class: "scroll" }), table = el("table"), head = el("tr"), body = el("tbody"), thead = el("thead");
   HISTORY.forEach(([title], i) => {
     const cell = el("th", { scope: "col", "aria-sort": i !== priceLog.column ? "none" : priceLog.down ? "descending" : "ascending" }), sort = el("button", { type: "button" }, title);
@@ -1281,6 +1286,8 @@ async function loadPriceHistory() {
   } catch (e) { notify("Could not load the price history: " + e.message, false); }
 }
 $("history-search").addEventListener("input", () => { priceLog.shown = HISTORY_ROWS; renderPriceHistory(); });
+$("history-period").addEventListener("change", () => { priceLog.shown = HISTORY_ROWS; renderPriceHistory(); });
+$("history-sort").addEventListener("change", () => { priceLog.column = 0; priceLog.down = $("history-sort").value === "newest"; renderPriceHistory(); });
 
 async function loadManage() {
   try {

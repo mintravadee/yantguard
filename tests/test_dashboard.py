@@ -454,6 +454,22 @@ def test_price_history_has_its_own_page(client):
     assert "post(" not in drawn
 
 
+def test_price_history_can_be_filtered_by_period_and_sorted_by_date(client):
+    html = client.get("/dashboard").text
+    js = client.get("/dashboard/static/dashboard.js").text
+    page = html[html.index('id="tab-prices"'):html.index('id="tab-settings"')]
+    period = script_part(page, '<select id="history-period"', "</select>")
+    assert re.findall(r'<option value="([^"]*)">([^<]+)', period) == [   # the first one is the default and hides nothing
+        ("", "All time"), ("today", "Today"), ("7", "Last 7 days"), ("30", "Last 30 days"), ("365", "Last 365 days")]
+    order = script_part(page, '<select id="history-sort"', "</select>")
+    assert re.findall(r'<option value="([^"]+)">([^<]+)', order) == [("newest", "Newest first"), ("oldest", "Oldest first")]
+    drawn = script_part(js, "function renderPriceHistory(", "\n}\n")
+    assert "Date.parse(c.at) >= since" in drawn
+    assert '$("history-sort").value = ' in drawn                         # a click on a column title changes the list too
+    assert '$("history-period").value = ""' in drawn                     # "Clear" also brings back every period
+    assert '$("history-period").addEventListener("change"' in js and '$("history-sort").addEventListener("change"' in js
+
+
 def test_a_failed_sync_says_why_and_keeps_the_last_list(client, price_file, monkeypatch):
     price_file("test-model", 3, 4)
     client.post(f"{PRICES}/sync")
