@@ -1,15 +1,22 @@
-# PyInstaller recipe. Build with scripts\build_desktop.bat. One build gives two programs in dist\YantGuard:
-#   YantGuard.exe  the administrator's app (dashboard, server)
-#   YantChat.exe   the employees' app (sign up, sign in, chat); it only talks to the company server
+# macOS builds two app bundles. Windows puts both programs in dist/YantGuard.
+import sys
+from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_submodules
 
-root = SPECPATH.replace("\\desktop", "").replace("/desktop", "")
+root = str(Path(SPECPATH).parent)
+macos = sys.platform == "darwin"
+platform_imports = (
+    ["webview.platforms.cocoa"]
+    if macos
+    else ["webview.platforms.edgechromium", "webview.platforms.winforms", "clr_loader", "pythonnet"]
+)
 
 hidden = (
     collect_submodules("uvicorn")
     + collect_submodules("app")
     + collect_submodules("scripts")
-    + ["webview.platforms.edgechromium", "webview.platforms.winforms", "clr_loader", "pythonnet"]
+    + platform_imports
 )
 
 a = Analysis(
@@ -24,4 +31,22 @@ a = Analysis(
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="YantGuard", console=False)
 chat = EXE(pyz, a.scripts, [], exclude_binaries=True, name="YantChat", console=False)
-coll = COLLECT(exe, chat, a.binaries, a.datas, name="YantGuard")
+if macos:
+    coll = COLLECT(exe, a.binaries, a.datas, name="YantGuard")
+    app = BUNDLE(
+        coll,
+        name="YantGuard.app",
+        bundle_identifier="com.yantguard.desktop",
+        version="0.4.0",
+        info_plist={"CFBundleVersion": "0.4.0"},
+    )
+    chat_coll = COLLECT(chat, a.binaries, a.datas, name="YantChat")
+    chat_app = BUNDLE(
+        chat_coll,
+        name="YantChat.app",
+        bundle_identifier="com.yantguard.yantchat",
+        version="0.4.0",
+        info_plist={"CFBundleVersion": "0.4.0"},
+    )
+else:
+    coll = COLLECT(exe, chat, a.binaries, a.datas, name="YantGuard")

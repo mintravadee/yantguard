@@ -25,8 +25,51 @@ def test_data_dir_from_source_is_repo_data(monkeypatch):
 def test_data_dir_when_packaged_is_localappdata(monkeypatch, tmp_path):
     monkeypatch.delenv("YANTGUARD_HOME", raising=False)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert paths.data_dir() == tmp_path / "YantGuard" / "data"
+
+
+def test_packaged_macos_home(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("YANTGUARD_HOME", raising=False)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    assert paths.data_dir() == tmp_path / "Library" / "Application Support" / "YantGuard" / "data"
+
+    monkeypatch.setenv("YANTGUARD_HOME", str(tmp_path / "custom"))
+    assert paths.data_dir() == tmp_path / "custom" / "data"
+
+
+def test_packaged_macos_env(monkeypatch, tmp_path):
+    import os
+    import runpy
+    from unittest.mock import Mock
+
+    desktop = load_desktop()
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "YantGuard"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("YANTGUARD_HOME", str(tmp_path / "support"))
+    monkeypatch.delenv("YG_TEST_SETTING", raising=False)
+    (tmp_path / ".env").write_text("YG_TEST_SETTING=development", encoding="utf-8")
+    desktop.load_env()
+    assert "YG_TEST_SETTING" not in os.environ
+
+    # Importing the gateway must not start a second, implicit dotenv search.
+    with monkeypatch.context() as gateway:
+        load_settings = Mock()
+        gateway.setattr("dotenv.load_dotenv", load_settings)
+        runpy.run_path(str(ROOT / "app" / "gateway" / "routes.py"))
+        load_settings.assert_not_called()
+
+    paths.data_dir().mkdir(parents=True)
+    (paths.data_dir() / ".env").write_text("YG_TEST_SETTING=packaged", encoding="utf-8")
+    desktop.load_env()
+    assert os.getenv("YG_TEST_SETTING") == "packaged"
+    monkeypatch.delenv("YG_TEST_SETTING")
 
 
 def test_home_override(monkeypatch, tmp_path):
@@ -181,6 +224,51 @@ def test_user_mode_uses_the_yantchat_window_title(monkeypatch, tmp_path):
     monkeypatch.setattr(d, "wait_until_ready", lambda *a, **k: False)
     d.main(["--user", "--server", "http://it-pc:8000"])
     assert d.TITLE == "YantChat"
+
+
+def test_macos_build_packages_both_apps():
+    spec = (ROOT / "desktop" / "yantguard.spec").read_text(encoding="utf-8")
+    assert 'name="YantGuard.app"' in spec and 'name="YantChat.app"' in spec
+    assert 'bundle_identifier="com.yantguard.desktop"' in spec
+    assert 'bundle_identifier="com.yantguard.yantchat"' in spec
+    assert "COLLECT(chat, a.binaries, a.datas" in spec
+
+
+def test_macos_yantchat_uses_employee_window_and_saved_server(monkeypatch, tmp_path):
+    d = load_desktop()
+    monkeypatch.setenv("YANTGUARD_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    macos = tmp_path / "YantChat.app" / "Contents" / "MacOS"
+    macos.mkdir(parents=True)
+    monkeypatch.setattr(sys, "executable", str(macos / "YantChat"))
+    assert d.is_chat_app()
+    assert d.main(["--admin"]) == 1
+    # Configuration belongs in user data, never inside the signed bundle.
+    (macos / "server.txt").write_text("http://unused:8000", encoding="utf-8")
+    assert d.saved_server() is None
+
+    windows = []
+    monkeypatch.setattr(d, "start_server", lambda *args, **kwargs: pytest_fail())
+    monkeypatch.setattr(d, "wait_until_ready", lambda port, timeout, base: base == "http://it-pc:8000")
+    monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace(
+        create_window=lambda title, url, **kwargs: windows.append((title, url)), start=lambda **kwargs: None))
+    assert d.main(["--server", "http://it-pc:8000"]) == 0
+    assert d.main([]) == 0
+    assert windows == [("YantChat", "http://it-pc:8000/app")] * 2
+
+
+def test_macos_yantchat_missing_server_names_the_mac_app(monkeypatch, tmp_path):
+    d = load_desktop()
+    monkeypatch.setenv("YANTGUARD_HOME", str(tmp_path))
+    monkeypatch.setattr(d, "is_packaged_macos", lambda: True)
+    monkeypatch.setattr(d, "is_chat_app", lambda: True)
+    monkeypatch.setattr(d, "wait_until_ready", lambda *args, **kwargs: False)
+    monkeypatch.setattr(d, "start_server", lambda *args, **kwargs: pytest_fail())
+    shown = []
+    monkeypatch.setattr(d, "show_error", shown.append)
+    assert d.main([]) == 1
+    assert "YantGuard.app" in shown[0] and "server.txt" in shown[0] and ".exe" not in shown[0]
 
 
 def test_the_build_makes_both_programs():

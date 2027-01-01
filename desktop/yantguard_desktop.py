@@ -1,8 +1,8 @@
 r"""Yant Guard (administrator) and YantChat (employees): one program, two names.
 
-YantGuard.exe starts the gateway in the background and shows the dashboard in its own window (pywebview).
-YantChat.exe is the same program started as user mode only: it never starts a server, it connects to the
-company server (address from --server, the remembered address, or server.txt next to the program).
+YantGuard.exe / YantGuard.app starts the gateway in the background and shows the dashboard in its own window (pywebview).
+YantChat.exe / YantChat.app is the same program started as user mode only: it never starts a server, it connects to the
+company server (address from --server, the data folder, or server.txt next to the Windows executable).
 Run from source with scripts\run_desktop.bat, or build both with scripts\build_desktop.bat.
 
   YantGuard.exe --admin     opens the admin menu (users, keys, budgets, security rules)
@@ -25,7 +25,7 @@ from urllib.parse import urlparse
 # Make "import app" work when started from source (desktop/ is not the repo root).
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.paths import app_home, data_dir, is_frozen  # noqa: E402
+from app.paths import app_home, data_dir, is_frozen, is_packaged_macos  # noqa: E402
 
 TITLE = "Yant Guard"          # the admin app; user mode switches this to CHAT_TITLE
 CHAT_TITLE = "YantChat"       # the employees' app
@@ -45,11 +45,18 @@ def setup_logging() -> Path:
 
 
 def load_env() -> None:
-    """Read settings (not API keys) from .env next to the app, in the data folder, or in the repo."""
+    """Read settings (not API keys) from the first nonempty .env file.
+
+    The packaged macOS app checks only the data folder, then its parent (the app home).
+    Source runs check the working directory before those folders. Other packaged builds
+    check the executable folder, then the working directory, then those two folders.
+    """
     from dotenv import load_dotenv
-    candidates = [Path.cwd() / ".env", data_dir() / ".env", app_home() / ".env"]
-    if is_frozen():
-        candidates.insert(0, Path(sys.executable).parent / ".env")
+    candidates = [data_dir() / ".env", app_home() / ".env"]
+    if not is_packaged_macos():
+        candidates.insert(0, Path.cwd() / ".env")
+        if is_frozen():
+            candidates.insert(0, Path(sys.executable).parent / ".env")
     for path in candidates:
         if path.is_file() and path.stat().st_size > 0:
             load_dotenv(path)
@@ -98,7 +105,7 @@ def clean_server_url(text) -> "str | None":
 
 
 def is_chat_app() -> bool:
-    """True when started as YantChat.exe: the employees' app, always user mode against the company server."""
+    """Recognize the employee executable in YantChat.app or on Windows."""
     return is_frozen() and Path(sys.executable).stem.lower() == "yantchat"
 
 
@@ -108,7 +115,9 @@ def shipped_server_file() -> Path:
 
 
 def saved_server() -> "str | None":
-    for path in (server_file(), shipped_server_file()):
+    # A signed macOS bundle must stay intact. Keep its server address in user data.
+    candidates = (server_file(),) if is_packaged_macos() else (server_file(), shipped_server_file())
+    for path in candidates:
         try:
             url = clean_server_url(path.read_text(encoding="utf-8"))
         except OSError:
@@ -176,6 +185,8 @@ def option(argv, name):
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if "--admin" in argv:
+        if is_packaged_macos() and is_chat_app():
+            return 1
         attach_console()
         load_env()
         from scripts import admin_menu
@@ -209,9 +220,13 @@ def main(argv=None) -> int:
         if wait_until_ready(8000, timeout=3):
             remote = "http://127.0.0.1:8000"
         else:
-            show_error("YantChat needs the Yant Guard server.\n"
-                       "Open YantGuard.exe on this computer first, then start YantChat again.\n"
-                       "(On another computer, put the server address in server.txt next to YantChat.exe.)")
+            if is_packaged_macos():
+                show_error("Open YantGuard.app on this Mac first, then start YantChat.app again.\n"
+                           f"For a company server, put its address in {server_file()}.")
+            else:
+                show_error("YantChat needs the Yant Guard server.\n"
+                           "Open YantGuard.exe on this computer first, then start YantChat again.\n"
+                           "(On another computer, put the server address in server.txt next to YantChat.exe.)")
             return 1
 
     server = None
@@ -256,8 +271,9 @@ def main(argv=None) -> int:
         if user_mode and (remote or "--browser" not in argv):   # employees chat in the app window only
             if server is not None:
                 server.should_exit = True
-            show_error(f"The {TITLE} window could not open ({exc}).\n"
-                       "Install the Microsoft Edge WebView2 runtime or ask your administrator.")
+            hint = ("Ask your administrator for help opening the app on macOS." if is_packaged_macos()
+                    else "Install the Microsoft Edge WebView2 runtime or ask your administrator.")
+            show_error(f"The {TITLE} window could not open ({exc}).\n{hint}")
             return 1
         logging.warning("App window not available (%s). Opening the browser instead.", exc)
         import webbrowser
