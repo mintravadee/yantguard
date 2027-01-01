@@ -573,6 +573,48 @@ def test_removing_an_own_price_brings_back_the_approved_price():
     assert price["change_reason"] == approved["change_reason"] and price["id"] != approved["id"]
 
 
+@pytest.mark.parametrize("built_in", [True, False])
+def test_removing_an_own_price_never_brings_back_a_cancelled_price(monkeypatch, built_in):
+    def own_price(*rates):
+        providers.save_provider("gemini", model="gemini-test", **dict(zip(("price_in", "price_out"), rates, strict=False)))
+
+    def item():
+        return next(i for i in staging.latest_review().items if i.model_name == "gemini-test")
+
+    def use():
+        live = item().live
+        staging.approve(item().id, "boss", live_version_id=live["id"] if live else None, replace_admin_price=True)
+
+    if built_in:
+        monkeypatch.setitem(pricing.PRICES, "gemini-test", (Decimal("1"), Decimal("2")))
+    own_price("8", "9")
+    for rates in ((5, 6), (3, 4)):                     # an older synced price must not come back either
+        staging.run_sync("boss", transport=serve(price_file(gemini_test=rates)))
+        use()
+    staging.cancel(item().id, "boss", live_version_id=item().live["id"])
+    assert versions.get_price("gemini", "gemini-test")["input_price"] == 8
+    own_price()
+    if built_in:
+        price = versions.get_price("gemini", "gemini-test")
+        assert (price["source"], price["input_price"], price["output_price"]) == ("fallback", 1, 2)
+    else:
+        assert not pricing.has_price("gemini", "gemini-test")
+    use()                                              # choosing it again makes it an approved price again
+    own_price("8", "9")
+    own_price()
+    price = versions.get_price("gemini", "gemini-test")
+    assert (price["source"], price["input_price"]) == ("reference", 3)
+
+
+def test_rejecting_a_newer_price_does_not_cancel_the_approved_one():
+    use_synced((3, 4))
+    staging.reject(waiting(5, 6).id, "boss")
+    providers.save_provider("gemini", model="test-model", price_in="8", price_out="9")
+    providers.save_provider("gemini", model="test-model")
+    price = versions.get_price("gemini", "test-model")
+    assert (price["source"], price["input_price"]) == ("reference", 3)
+
+
 @pytest.mark.parametrize("source, rates, expected", [
     ("fallback", ("1", "2"), "fallback"), ("reference", ("1.0", "2"), "reference"),
     ("fallback", ("1", "3"), "manual"), ("manual", ("1", "2"), "manual"),

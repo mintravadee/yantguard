@@ -85,9 +85,9 @@ USD is enforced because current cost and budget callers use USD. The dashboard
 continues accepting numeric rates and presents numeric values. Service callers
 can pass decimal strings or `Decimal` for full precision. Clearing dashboard
 prices closes the current manual rate, preserving history. The last approved
-reference price comes back first. Without one, native providers resume a built-in
-fallback only when it belongs to that provider and matches the full model name.
-Otherwise the model remains unpriced.
+reference price comes back first, unless an administrator cancelled it. Without
+one, native providers resume a built-in fallback only when it belongs to that
+provider and matches the full model name. Otherwise the model remains unpriced.
 
 ## Synced prices
 
@@ -107,8 +107,8 @@ administrator keeps the price of a model the file has no usable price for.
 - Sources `manual`, `migration` and `prices_json` are the administrator's own
   prices. Replacing one needs `replace_admin_price=True`.
 - A price of 0, an incomplete price or two conflicting prices are not imported.
-- Only Gemini, Groq and OpenAI at their own addresses are synced. Enter prices for
-  gateways and other addresses by hand.
+- Only Gemini, Groq, OpenAI, Mistral, DeepSeek, Together AI and OpenRouter at their
+  own addresses are synced. Enter prices for gateways and other addresses by hand.
 - A second account that is given the offered rates keeps their source.
 
 ## Follow-up issues

@@ -294,13 +294,16 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
                 conn.execute("UPDATE model_pricing_versions SET effective_to=? WHERE id=?", (instant, current["id"]))
                 from app.governance.pricing_defaults import PRICES
 
-                # SPEC 3.3: the approved reference price comes before the built-in one.
+                # SPEC 3.3: the approved reference price comes before the built-in one. A cancelled one is no longer
+                # approved: pricing_staging.cancel ends the price and saves its decision with the same time.
                 reference = conn.execute(
-                    """SELECT * FROM model_pricing_versions WHERE provider_id=? AND model_name=? AND source='reference'
-                       ORDER BY version DESC LIMIT 1""", pricing_versions.identity(name, priced_model)).fetchone()
+                    """SELECT v.*, EXISTS (SELECT 1 FROM pricing_sync_items i WHERE i.provider_id=v.provider_id
+                              AND i.model_name=v.model_name AND i.status='rejected' AND i.decided_at=v.effective_to) AS cancelled
+                       FROM model_pricing_versions v WHERE v.provider_id=? AND v.model_name=? AND v.source='reference'
+                       ORDER BY v.version DESC LIMIT 1""", pricing_versions.identity(name, priced_model)).fetchone()
                 model_key = priced_model.strip().lower()
                 owner = "gemini" if model_key.startswith("gemini-") else "groq"
-                if reference:
+                if reference and not reference["cancelled"]:
                     pricing_versions.insert_version(
                         conn, name, priced_model, reference["input_price"], reference["output_price"],
                         effective_from=pricing_versions.now(), created_by=created_by, source="reference",
