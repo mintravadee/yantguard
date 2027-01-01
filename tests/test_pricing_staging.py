@@ -7,10 +7,10 @@ from datetime import timezone
 import httpx
 import pytest
 
+from app.governance import pricing, providers
 from app.governance import pricing_litellm as litellm
 from app.governance import pricing_staging as staging
 from app.governance import pricing_versions as versions
-from app.governance import providers
 from app.governance.db import get_conn, init_db, log_request
 from app.governance.pricing_sync import InvalidPriceData
 from app.governance.users import GovernanceError
@@ -207,3 +207,178 @@ def test_an_older_database_gets_the_tables_and_keeps_its_data():
     assert after == before and all(before)
     staging.run_sync("boss", transport=serve(price_file(test_model=(3, 4))))
     assert review()["test-model"].state == staging.WAITING
+
+
+# ---------------------------------------------------------------- approve and reject
+def waiting(price_in=3, price_out=4):
+    """Sync one new price for test-model and return its review item."""
+    staging.run_sync("boss", transport=serve(price_file(test_model=(price_in, price_out))))
+    return review()["test-model"]
+
+
+def actions():
+    with get_conn() as conn:
+        return [tuple(row) for row in conn.execute("SELECT admin_name, action, detail FROM admin_log ORDER BY id")]
+
+
+def everything():
+    """Every row a decision could change."""
+    return all_versions(), statuses(), actions()
+
+
+def test_an_approved_price_is_used_from_now_on_and_old_costs_stay():
+    old = live_price("test-model")
+    before = pricing.quote_cost("test-model", 1_000_000, 2_000_000, provider="gemini")
+    log_request(provider="gemini", model="test-model", status_code=200, success=True, cost_usd=before[0],
+                price_version_id=before[1])
+    item = waiting()
+    new = staging.approve(item.id, " boss ", live_version_id=old["id"])
+    assert pricing.quote_cost("test-model", 1_000_000, 2_000_000, provider="gemini") == (11, new["id"])   # 3 + 2 x 4
+    assert (new["source"], new["created_by"], new["version"]) == ("reference", "boss", 2)
+    assert litellm.SOURCE_URL in new["change_reason"] and "downloaded 20" in new["change_reason"]
+    first, second = reversed(versions.list_versions("gemini", "test-model"))
+    assert first["effective_to"] == second["effective_from"] and first["input_price"] == 1   # no gap, no rewrite
+    with get_conn() as conn:
+        logged = conn.execute("SELECT cost_usd, price_version_id FROM requests").fetchone()
+        decided = conn.execute("SELECT status, decided_by, decided_at FROM pricing_sync_items WHERE id=?",
+                               (item.id,)).fetchone()
+    assert (float(logged["cost_usd"]), logged["price_version_id"]) == (5, old["id"])
+    assert tuple(decided)[:2] == ("approved", "boss") and decided["decided_at"]
+    assert actions() == [("boss", "approved synced price", "gemini/test-model: 1/2 (fallback) -> 3/4 (reference)")]
+    assert review()["test-model"].state == staging.APPROVED
+
+
+def test_a_model_without_a_price_can_be_used_after_approval():
+    item = waiting()
+    assert not pricing.has_price("gemini", "test-model")
+    staging.approve(item.id, "boss", live_version_id=None)
+    assert pricing.has_price("gemini", "test-model")
+    assert actions()[0][2].startswith("gemini/test-model: no price -> 3/4")
+
+
+def test_only_the_chosen_model_changes():
+    live_price("test-model")
+    live_price("test-other")
+    staging.run_sync("boss", transport=serve(price_file(test_model=(3, 4), test_other=(5, 6))))
+    item = review()["test-model"]
+    staging.approve(item.id, "boss", live_version_id=item.live["id"])
+    assert versions.get_price("gemini", "test-other")["input_price"] == 1
+    assert review()["test-other"].state == staging.WAITING
+
+
+def test_a_rejected_price_changes_nothing_and_comes_back_with_the_next_sync():
+    live_price("test-model")
+    before = all_versions()
+    staging.reject(waiting().id, "boss")
+    assert all_versions() == before and review()["test-model"].state == staging.REJECTED
+    assert actions() == [("boss", "rejected synced price", "gemini/test-model: 1/2 (fallback) -> 3/4 (reference)")]
+    assert waiting().state == staging.WAITING
+
+
+@pytest.mark.parametrize("source", ["manual", "migration", "prices_json"])
+def test_an_administrators_own_price_needs_its_own_confirmation(source):
+    own = live_price("test-model", source=source)
+    item = waiting()
+    before = everything()
+    for confirmation in ({}, {"replace_admin_price": False}, {"replace_admin_price": "yes"}):
+        with pytest.raises(GovernanceError, match="entered by an administrator"):
+            staging.approve(item.id, "boss", live_version_id=own["id"], **confirmation)
+    with pytest.raises(GovernanceError, match="no new price to reject"):
+        staging.reject(item.id, "boss")
+    assert everything() == before
+    assert staging.approve(item.id, "boss", live_version_id=own["id"], replace_admin_price=True)["source"] == "reference"
+
+
+def test_switching_to_the_synced_price_works_even_when_the_rates_are_equal():
+    own = live_price("test-model", "3", "4", source="manual")
+    staging.approve(waiting().id, "boss", live_version_id=own["id"], replace_admin_price=True)
+    assert versions.get_price("gemini", "test-model")["source"] == "reference"
+    assert waiting(5, 6).state == staging.WAITING   # later syncs are offered again
+
+
+def test_the_administrator_can_switch_back_to_their_own_price():
+    staging.approve(waiting().id, "boss", live_version_id=None)
+    providers.save_provider("gemini", model="test-model")   # saving without typing a price keeps the synced one
+    assert versions.get_price("gemini", "test-model")["source"] == "reference"
+    providers.save_provider("gemini", model="test-model", price_in="8", price_out="9", created_by="boss")
+    assert versions.get_price("gemini", "test-model")["source"] == "manual"
+    assert waiting(5, 6).state == staging.ADMIN_PRICE
+
+
+def test_a_price_that_changed_after_the_list_was_opened_is_not_approved():
+    old = live_price("test-model")
+    item = waiting()
+    live_price("test-model", "2", "2")
+    before = everything()
+    for seen in (old["id"], None):
+        with pytest.raises(GovernanceError, match="changed since you opened"):
+            staging.approve(item.id, "boss", live_version_id=seen)
+    assert everything() == before
+
+
+def test_decided_replaced_and_unknown_items_cannot_be_decided():
+    replaced, item = waiting(), waiting()
+    staging.approve(item.id, "boss", live_version_id=None)
+    live = versions.get_price("gemini", "test-model")["id"]
+    before = everything()
+    for item_id in (replaced.id, item.id, 9999, None):
+        with pytest.raises(GovernanceError, match="no longer waiting"):
+            staging.approve(item_id, "boss", live_version_id=live)
+        with pytest.raises(GovernanceError, match="no longer waiting"):
+            staging.reject(item_id, "boss")
+    assert everything() == before
+
+
+def test_a_model_no_longer_in_use_cannot_be_approved():
+    item = waiting()
+    providers.save_provider("gemini", model="test-other")
+    with pytest.raises(GovernanceError, match="no longer waiting"):
+        staging.approve(item.id, "boss", live_version_id=None)
+
+
+def test_there_must_be_a_new_price_to_approve():
+    live = live_price("test-model")
+    same = waiting(1, 2)
+    with pytest.raises(GovernanceError, match="already in use"):
+        staging.approve(same.id, "boss", live_version_id=live["id"])
+    gone = waiting(0, 0)
+    with pytest.raises(GovernanceError, match="no usable price"):
+        staging.approve(gone.id, "boss", live_version_id=live["id"])
+    with pytest.raises(GovernanceError, match="no new price to reject"):
+        staging.reject(gone.id, "boss")
+
+
+def test_two_administrators_at_once_make_one_decision():
+    item = waiting()
+
+    def decide(name):
+        try:
+            return staging.approve(item.id, name, live_version_id=None)["created_by"]
+        except GovernanceError:
+            return None
+
+    with ThreadPoolExecutor(4) as pool:
+        winners = [name for name in pool.map(decide, ["boss-1", "boss-2", "boss-3", "boss-4"]) if name]
+    assert len(winners) == 1 and len(versions.list_versions("gemini", "test-model")) == 1
+    assert [action[0] for action in actions()] == winners
+
+
+@pytest.mark.parametrize("decide", [
+    lambda item: staging.approve(item.id, "boss", live_version_id=None), lambda item: staging.reject(item.id, "boss")])
+def test_a_decision_that_cannot_be_logged_is_undone(decide):
+    item = waiting()
+    with get_conn() as conn:
+        conn.execute("CREATE TRIGGER no_log BEFORE INSERT ON admin_log BEGIN SELECT RAISE(ABORT, 'log is broken'); END")
+    before = everything()
+    with pytest.raises(sqlite3.IntegrityError, match="log is broken"):
+        decide(item)
+    assert everything() == before
+
+
+@pytest.mark.parametrize("name", ["", None])
+def test_a_decision_needs_a_name(name):
+    item = waiting()
+    with pytest.raises(GovernanceError, match="name of the administrator"):
+        staging.approve(item.id, name, live_version_id=None)
+    with pytest.raises(GovernanceError, match="name of the administrator"):
+        staging.reject(item.id, name)

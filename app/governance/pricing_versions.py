@@ -91,7 +91,7 @@ def insert_version(conn, provider_id, model_name, input_price, output_price, *,
     price_in, price_out = amount(input_price), amount(output_price)
     if currency != "USD":
         raise GovernanceError("Only USD pricing is supported by the current cost callers.")
-    if source not in {"manual", "prices_json", "migration", "fallback"}:
+    if source not in {"manual", "prices_json", "migration", "fallback", "reference"}:
         raise GovernanceError("Unknown pricing source.")
     rows = conn.execute(
         "SELECT * FROM model_pricing_versions WHERE provider_id=? AND model_name=?",
