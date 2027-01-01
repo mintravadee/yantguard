@@ -197,8 +197,8 @@ function renderBudget(b) {
   box.hidden = false;
   box.className = "msg budget-note " + (b.state === "ok" ? "good" : "bad");
   box.appendChild(el("div", {}, b.state === "exceeded"
-    ? "Your department has used its monthly budget (" + money(b.limit) + "). Ask an administrator to raise it."
-    : "Department budget: " + b.percent + "% used, " + money(b.remaining) + " left this month."));
+    ? "Your department has used its monthly budget (" + money(b.limit_exact ?? b.limit) + "). Ask an administrator to raise it."
+    : "Department budget: " + b.percent + "% used, " + money(b.remaining_exact ?? b.remaining) + " left this month."));
   const bar = el("div", { class: "bar" }), fill = el("span", { class: b.state === "ok" ? "" : b.state });
   fill.style.width = Math.max(2, Math.min(100, Number(b.percent) || 0)) + "%";
   bar.appendChild(fill); box.appendChild(bar);
