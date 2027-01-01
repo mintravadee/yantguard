@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app.governance import accounts, admins, analytics, backup, budgets, providers, security, users
+from app.governance import accounts, admins, analytics, backup, budgets, pricing_staging, providers, security, users
 from app.governance.users import GovernanceError
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -255,6 +255,12 @@ class ProviderIn(BaseModel):
     new: bool = False   # True = add another entry, never overwrite one that exists
 
 
+class PriceApprovalIn(BaseModel):
+    live_version_id: int | None         # the price the page showed; None = the model had no price
+    checked: bool = False               # compared with the provider's own price page
+    replace_admin_price: bool = False   # the admin also confirmed giving up their own price
+
+
 class DiscoverIn(BaseModel):
     name: str = Field(min_length=2, max_length=30)
     base_url: str | None = Field(default=None, max_length=300)
@@ -486,6 +492,65 @@ async def discover_models(body: DiscoverIn):
 def delete_provider(name: str, admin: dict = Depends(current_admin)):
     _run(admin, "removed provider", name.strip().lower(), lambda: providers.delete_provider(name))
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- synced prices (issue #18)
+def _price_pair(row) -> dict:
+    return {"in": format(Decimal(row["input_price"]), "f"), "out": format(Decimal(row["output_price"]), "f")}
+
+
+def _price_item(item) -> dict:
+    changes = {c.token_type: {"current": None if c.current is None else format(c.current, "f"),
+                              "new": format(c.retrieved, "f"), "status": c.status, "flagged": c.exceeds_threshold,
+                              "percent": None if c.change_percent is None else f"{c.change_percent:+.1f}"}
+               for c in item.comparisons}
+    live = None if item.live is None else {
+        "version_id": item.live["id"], "source": item.live["source"], **_price_pair(item.live)}
+    return {"id": item.id, "provider": item.provider_id, "model": item.model_name, "state": item.state,
+            "skipped": item.skipped, "in_use": item.in_use, "kept": item.kept, "long_prompt": item.long_prompt,
+            "live": live, "changes": changes}
+
+
+def _decide_price(decide) -> dict:
+    """Run a price decision. It writes its own log entry together with the change, so nothing is logged here."""
+    try:
+        decide()
+    except GovernanceError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return {"ok": True}
+
+
+@protected.get("/prices")
+def synced_prices():
+    review = pricing_staging.latest_review()
+    if review is None:
+        return {"synced_at": None, "synced_by": None, "source_url": None, "stale": False, "items": []}
+    return {"synced_at": review.downloaded_at.isoformat(), "synced_by": review.created_by,
+            "source_url": review.source_url, "stale": review.stale, "items": [_price_item(i) for i in review.items]}
+
+
+@protected.post("/prices/sync")
+def sync_prices(admin: dict = Depends(current_admin)):
+    _run(admin, "synced prices", "LiteLLM price file", lambda: pricing_staging.run_sync(admin["username"]))
+    return {"ok": True}
+
+
+@protected.post("/prices/{item_id}/approve")
+def approve_price(item_id: int, body: PriceApprovalIn, admin: dict = Depends(current_admin)):
+    if not body.checked:
+        raise HTTPException(400, "Compare the price with the provider's own price page first.")
+    return _decide_price(lambda: pricing_staging.approve(
+        item_id, admin["username"], live_version_id=body.live_version_id, replace_admin_price=body.replace_admin_price))
+
+
+@protected.post("/prices/{item_id}/reject")
+def reject_price(item_id: int, admin: dict = Depends(current_admin)):
+    return _decide_price(lambda: pricing_staging.reject(item_id, admin["username"]))
+
+
+@protected.post("/prices/{item_id}/keep")
+def keep_price(item_id: int, admin: dict = Depends(current_admin)):
+    return _decide_price(lambda: pricing_staging.keep_using(item_id, admin["username"]))
 
 
 # (part of the gateway's explanation, what the list shows)

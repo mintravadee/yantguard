@@ -258,6 +258,15 @@ CREATE TABLE IF NOT EXISTS pricing_sync_items (
     CHECK ((input_price IS NULL) = (skipped IS NOT NULL))
 );
 
+-- "Keep using" for a model the price file has no price for. The reminder comes back after a while.
+CREATE TABLE IF NOT EXISTS pricing_kept (
+    provider_id TEXT NOT NULL,
+    model_name  TEXT NOT NULL,
+    kept_by     TEXT NOT NULL,
+    kept_at     TEXT NOT NULL,
+    PRIMARY KEY (provider_id, model_name)
+);
+
 -- Only a SHA-256 hash of each key is stored; the key itself is shown once at creation.
 CREATE TABLE IF NOT EXISTS api_keys (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,

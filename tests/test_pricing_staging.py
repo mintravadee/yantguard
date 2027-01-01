@@ -2,7 +2,7 @@
 import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timezone
+from datetime import timedelta, timezone
 
 import httpx
 import pytest
@@ -48,7 +48,7 @@ def review(**options):
 
 
 @pytest.fixture(autouse=True)
-def provider():
+def provider(clean):
     providers.add_provider("gemini", model="test-model", api_key="fake-key-1")
 
 
@@ -382,3 +382,80 @@ def test_a_decision_needs_a_name(name):
         staging.approve(item.id, name, live_version_id=None)
     with pytest.raises(GovernanceError, match="name of the administrator"):
         staging.reject(item.id, name)
+
+
+# ---------------------------------------------------------------- keep using, and reminders
+def missing(pair=None):
+    """Sync a file without a usable price for test-model and return its review item."""
+    staging.run_sync("boss", transport=serve({} if pair is None else price_file(test_model=pair)))
+    return review()["test-model"]
+
+
+def days_later(monkeypatch, days):
+    real = versions.now
+    monkeypatch.setattr(staging, "now", lambda: real() + timedelta(days=days))
+
+
+@pytest.mark.parametrize("pair, reason", [(None, litellm.NOT_FOUND), ((0, 0), litellm.ZERO)])
+def test_keep_using_hides_the_warning_for_30_days(monkeypatch, pair, reason):
+    live_price("test-model")
+    before = all_versions()
+    item = missing(pair)
+    assert (item.state, item.skipped, item.in_use, item.kept) == (staging.NO_PRICE, reason, True, False)
+    staging.keep_using(item.id, "boss")
+    assert review()["test-model"].kept is True and missing(pair).kept is True   # a new sync does not ask again
+    assert all_versions() == before
+    assert actions() == [("boss", "kept the price of a model",
+                          f"gemini/test-model: 1/2 (fallback), {reason} in the price file")]
+    days_later(monkeypatch, 29)
+    assert review()["test-model"].kept is True
+    days_later(monkeypatch, 31)
+    assert review()["test-model"].kept is False
+    staging.keep_using(review()["test-model"].id, "boss-2")
+    assert review()["test-model"].kept is True
+
+
+def test_keep_using_needs_a_missing_model_with_a_price():
+    with pytest.raises(GovernanceError, match="no older price"):
+        staging.keep_using(missing().id, "boss")        # no price at all: its requests are blocked
+    live_price("test-model")
+    with pytest.raises(GovernanceError, match="no older price"):
+        staging.keep_using(waiting().id, "boss")        # there is a new price to decide on
+    with pytest.raises(GovernanceError, match="no longer waiting"):
+        staging.keep_using(9999, "boss")
+
+
+def test_only_the_model_a_provider_is_set_to_counts_as_in_use():
+    live_price("test-other")
+    staging.run_sync("boss", transport=serve({}))
+    assert {name: item.in_use for name, item in review().items()} == {"test-model": True, "test-other": False}
+
+
+def test_a_sync_older_than_30_days_is_stale(monkeypatch):
+    waiting()
+    assert staging.latest_review().stale is False
+    days_later(monkeypatch, 29)
+    assert staging.latest_review().stale is False
+    days_later(monkeypatch, 31)
+    assert staging.latest_review().stale is True
+
+
+# ---------------------------------------------------------------- which price comes back, and who chose it
+def test_removing_an_own_price_brings_back_the_approved_price():
+    """SPEC 3.3: own price, then approved reference price, then built-in price."""
+    approved = staging.approve(waiting().id, "boss", live_version_id=None)
+    providers.save_provider("gemini", model="test-model", price_in="8", price_out="9")
+    providers.save_provider("gemini", model="test-model")
+    price = versions.get_price("gemini", "test-model")
+    assert (price["source"], price["input_price"], price["output_price"]) == ("reference", 3, 4)
+    assert price["change_reason"] == approved["change_reason"] and price["id"] != approved["id"]
+
+
+@pytest.mark.parametrize("source, rates, expected", [
+    ("fallback", ("1", "2"), "fallback"), ("reference", ("1.0", "2"), "reference"),
+    ("fallback", ("1", "3"), "manual"), ("manual", ("1", "2"), "manual"),
+    ("prices_json", ("1", "2"), "manual")])
+def test_a_second_account_keeps_where_the_offered_price_came_from(source, rates, expected):
+    live_price("test-model", source=source)
+    name = providers.add_provider("gemini", model="test-model", api_key="fake-key-2", price_in=rates[0], price_out=rates[1])
+    assert name == "gemini-2" and versions.get_price(name, "test-model")["source"] == expected

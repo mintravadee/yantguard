@@ -4,17 +4,21 @@ run_sync saves what the file says and latest_review compares it with the live pr
 Only approve changes a live price, for one model at a time.
 """
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
+from app.governance import providers
 from app.governance.db import get_conn, init_db
 from app.governance.pricing_litellm import fetch_reference_prices, sync_targets
 from app.governance.pricing_sync import DEFAULT_THRESHOLD_PERCENT, TOKEN_TYPES, PriceComparison, compare_prices
-from app.governance.pricing_versions import find_price, insert_version, now, timestamp
+from app.governance.pricing_versions import find_price, identity, insert_version, now, timestamp
 from app.governance.users import GovernanceError
 
 # Live prices an administrator entered, now or in an older version. A sync never replaces them by itself.
 ADMIN_SOURCES = {"manual", "migration", "prices_json"}
+
+# A sync this old, or a "Keep using" this old, needs another look.
+REMIND_AFTER = timedelta(days=30)
 
 WAITING = "waiting"          # differs from the live price, or there is no live price yet
 UNCHANGED = "unchanged"
@@ -34,6 +38,8 @@ class ReviewItem:
     long_prompt: bool             # long prompts cost more than the price shown
     live: dict | None             # the price version in use now, or None
     comparisons: tuple[PriceComparison, ...]   # input, then output; empty when the file has no usable price
+    in_use: bool                  # the model this provider is set to, not only one that has a price
+    kept: bool                    # an administrator chose "Keep using" within REMIND_AFTER
 
 
 @dataclass(frozen=True)
@@ -42,6 +48,7 @@ class Review:
     source_url: str
     downloaded_at: datetime
     created_by: str
+    stale: bool   # older than REMIND_AFTER
     items: tuple[ReviewItem, ...]
 
 
@@ -111,7 +118,8 @@ def latest_review(*, threshold_percent=DEFAULT_THRESHOLD_PERCENT) -> Review | No
     """
     init_db()
     targets = sync_targets()
-    instant = timestamp(now())
+    chosen = {identity(p["name"], p["model"]) for p in providers.list_providers() if p["model"]}
+    at = now()
     with get_conn() as conn:
         sync = conn.execute("SELECT * FROM pricing_syncs ORDER BY id DESC LIMIT 1").fetchone()
         if sync is None:
@@ -119,16 +127,19 @@ def latest_review(*, threshold_percent=DEFAULT_THRESHOLD_PERCENT) -> Review | No
         rows = conn.execute("""SELECT * FROM pricing_sync_items WHERE sync_id=?
                                ORDER BY provider_id, model_name""", (sync["id"],)).fetchall()
         rows = [row for row in rows if _in_use(row, targets)]
-        live = {row["id"]: find_price(conn, row["provider_id"], row["model_name"], instant) for row in rows}
+        live = {row["id"]: find_price(conn, row["provider_id"], row["model_name"], timestamp(at)) for row in rows}
+        kept = {(row["provider_id"], row["model_name"]) for row in conn.execute(
+            "SELECT * FROM pricing_kept WHERE kept_at>?", (timestamp(at - REMIND_AFTER),))}
     items = []
     for row in rows:
-        current = live[row["id"]]
+        key, current = (row["provider_id"], row["model_name"]), live[row["id"]]
         comparisons = _compare(row, current, threshold_percent)
-        items.append(ReviewItem(row["id"], row["provider_id"], row["model_name"], _state(row, current, comparisons),
+        items.append(ReviewItem(row["id"], *key, _state(row, current, comparisons),
                                 row["skipped"], bool(row["long_prompt"]), dict(current) if current else None,
-                                comparisons))
-    return Review(sync["id"], sync["source_url"], datetime.fromisoformat(sync["downloaded_at"]),
-                  sync["created_by"], tuple(items))
+                                comparisons, key in chosen, key in kept))
+    downloaded_at = datetime.fromisoformat(sync["downloaded_at"])
+    return Review(sync["id"], sync["source_url"], downloaded_at, sync["created_by"],
+                  at - downloaded_at > REMIND_AFTER, tuple(items))
 
 
 def _open_item(conn, item_id, targets, at):
@@ -141,14 +152,17 @@ def _open_item(conn, item_id, targets, at):
     return row, live, _state(row, live, _compare(row, live))
 
 
+def _log(conn, admin_name, action, detail):
+    conn.execute("INSERT INTO admin_log (admin_name, action, detail) VALUES (?, ?, ?)", (admin_name, action, detail[:200]))
+
+
 def _close_item(conn, row, live, status, admin_name, at):
     """Save the decision and its single log entry."""
     conn.execute("UPDATE pricing_sync_items SET status=?, decided_by=?, decided_at=? WHERE id=?",
                  (status, admin_name, timestamp(at), row["id"]))
     old = f"{live['input_price']}/{live['output_price']} ({live['source']})" if live else "no price"
     detail = f"{row['provider_id']}/{row['model_name']}: {old} -> {row['input_price']}/{row['output_price']} (reference)"
-    conn.execute("INSERT INTO admin_log (admin_name, action, detail) VALUES (?, ?, ?)",
-                 (admin_name, f"{status} synced price", detail[:200]))
+    _log(conn, admin_name, f"{status} synced price", detail)
 
 
 def approve(item_id, admin_name, *, live_version_id, replace_admin_price=False) -> dict:
@@ -166,7 +180,7 @@ def approve(item_id, admin_name, *, live_version_id, replace_admin_price=False) 
         if row["skipped"] is not None:
             raise GovernanceError("The price file has no usable price for this model. Enter the price by hand.")
         if (live["id"] if live else None) != live_version_id:
-            raise GovernanceError("The price in use has changed since you opened the list. Open it again.")
+            raise GovernanceError("The price in use has changed since you opened the list. Check the list again.")
         if state == ADMIN_PRICE and replace_admin_price is not True:
             raise GovernanceError("This model uses a price entered by an administrator. Confirm that it should be replaced.")
         if state == UNCHANGED:
@@ -189,3 +203,20 @@ def reject(item_id, admin_name) -> None:
         if state != WAITING:
             raise GovernanceError("There is no new price to reject for this model.")
         _close_item(conn, row, live, REJECTED, admin_name, at)
+
+
+def keep_using(item_id, admin_name) -> None:
+    """Keep the price of a model the file has no usable price for, and hide the warning for REMIND_AFTER."""
+    admin_name, targets = _admin(admin_name), sync_targets()
+    with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        at = now()
+        row, live, state = _open_item(conn, item_id, targets, at)
+        if state != NO_PRICE or live is None:
+            raise GovernanceError("There is no older price to keep for this model.")
+        conn.execute("""INSERT INTO pricing_kept (provider_id, model_name, kept_by, kept_at) VALUES (?, ?, ?, ?)
+                        ON CONFLICT(provider_id, model_name) DO UPDATE SET
+                          kept_by=excluded.kept_by, kept_at=excluded.kept_at""",
+                     (row["provider_id"], row["model_name"], admin_name, timestamp(at)))
+        _log(conn, admin_name, "kept the price of a model", f"{row['provider_id']}/{row['model_name']}: "
+             f"{live['input_price']}/{live['output_price']} ({live['source']}), {row['skipped']} in the price file")

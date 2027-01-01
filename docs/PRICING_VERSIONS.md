@@ -84,16 +84,34 @@ entries to keep changes limited to the intended provider.
 USD is enforced because current cost and budget callers use USD. The dashboard
 continues accepting numeric rates and presents numeric values. Service callers
 can pass decimal strings or `Decimal` for full precision. Clearing dashboard
-prices closes the current manual rate, preserving history. Native providers
-resume a built-in fallback only when it belongs to that provider and matches
-the full model name. Otherwise the model remains unpriced.
+prices closes the current manual rate, preserving history. The last approved
+reference price comes back first. Without one, native providers resume a built-in
+fallback only when it belongs to that provider and matches the full model name.
+Otherwise the model remains unpriced.
+
+## Synced prices
+
+`pricing_staging.run_sync` downloads LiteLLM's public price file and stores the
+rates of the models in use in `pricing_syncs` and `pricing_sync_items`. It never
+changes a live price. `latest_review` compares the newest sync with the prices in
+use at that moment. `approve` adds one version with source `reference`, `reject`
+keeps the live price, and `keep_using` records in `pricing_kept` that an
+administrator keeps the price of a model the file has no usable price for.
+
+- The decision, the price version and the `admin_log` entry are saved together.
+- `approve` needs the version the page showed and refuses when it has changed.
+- Sources `manual`, `migration` and `prices_json` are the administrator's own
+  prices. Replacing one needs `replace_admin_price=True`.
+- A price of 0, an incomplete price or two conflicting prices are not imported.
+- Only Gemini, Groq and OpenAI at their own addresses are synced. Enter prices for
+  gateways and other addresses by hand.
+- A second account that is given the offered rates keeps their source.
 
 ## Follow-up issues
 
 - #16 covers token normalization, cost arithmetic and billing configuration.
 - #17 covers budget policies and pricing-version references in request audit logs.
-- #18 covers retrieved-price staging and approval. This implementation imports
-  local files directly, matching the existing workflow.
+- #18 covers retrieved-price staging and approval, described under Synced prices.
+  `data/prices.json` is still imported directly, matching the existing workflow.
 
-The full pricing source hierarchy in `SPEC.md` remains a target for that later
-approval workflow. Future currency choices and other PM decisions remain open.
+Future currency choices and other PM decisions remain open.

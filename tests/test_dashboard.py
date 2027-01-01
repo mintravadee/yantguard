@@ -1,10 +1,12 @@
+import json
 import re
 from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.governance import accounts, admins, budgets, security, users
+from app.governance import accounts, admins, budgets, pricing_litellm, providers, security, users
+from app.governance import pricing_versions as versions
 from app.governance.db import log_request
 from app.main import app
 
@@ -242,3 +244,114 @@ def test_missing_price_messages_say_requests_are_blocked(client):
     assert "Not set, so requests are blocked" in js
     assert js.count("Without a price, requests to this model are blocked.") == 2   # add and edit windows
     assert "I do not know the price yet (requests stay blocked until you set one)" in client.get("/dashboard").text
+
+
+# ---------------------------------------------------------------- synced prices (issue #18)
+PRICES = "/dashboard/api/prices"
+
+
+@pytest.fixture
+def price_file(clean, monkeypatch):
+    """Serve a made-up price file instead of downloading one. Change the returned dict to change the file."""
+    content = {}
+    monkeypatch.setattr(pricing_litellm, "download", lambda transport=None: json.dumps(content).encode())
+    providers.add_provider("gemini", model="test-model", api_key="fake-key-1")
+
+    def put(model, cost_in, cost_out):
+        content[f"gemini/{model}"] = {"litellm_provider": "gemini", "input_cost_per_token": cost_in / 1_000_000,
+                                      "output_cost_per_token": cost_out / 1_000_000}
+    return put
+
+
+def synced(client, model="test-model"):
+    return next(item for item in client.get(PRICES).json()["items"] if item["model"] == model)
+
+
+def admin_actions(client):
+    return [a["action"] for a in client.get("/dashboard/api/manage").json()["actions"]]
+
+
+def test_price_pages_need_a_signed_in_admin(client):
+    stranger = TestClient(app, client=("127.0.0.1", 50001))
+    assert stranger.get(PRICES).status_code == 401
+    for path in ("sync", "1/approve", "1/reject", "1/keep"):
+        assert stranger.post(f"{PRICES}/{path}", json={"live_version_id": None}).status_code == 401
+        assert client.post(f"{PRICES}/{path}", json={"live_version_id": None},
+                           headers={"origin": "https://evil.example"}).status_code == 403
+
+
+def test_sync_review_and_approve_a_price(client, price_file):
+    assert client.get(PRICES).json()["synced_at"] is None
+    versions.create_version("gemini", "test-model", "0.75", "4", effective_from=versions.now(), source="fallback")
+    price_file("test-model", 1.5, 4)
+    assert client.post(f"{PRICES}/sync").status_code == 200
+    page = client.get(PRICES).json()
+    assert page["synced_by"] == "boss" and page["stale"] is False and page["source_url"].startswith("https://")
+    item = synced(client)
+    assert (item["state"], item["in_use"], item["live"]["in"], item["live"]["source"]) == ("waiting", True, "0.75", "fallback")
+    assert item["changes"] == {
+        "input": {"current": "0.75", "new": "1.5", "status": "changed", "flagged": True, "percent": "+100.0"},
+        "output": {"current": "4", "new": "4", "status": "unchanged", "flagged": False, "percent": "+0.0"}}
+
+    answer = {"live_version_id": item["live"]["version_id"]}
+    refused = client.post(f"{PRICES}/{item['id']}/approve", json=answer)
+    assert refused.status_code == 400 and "price page" in refused.json()["detail"]   # the tick is checked here too
+    assert versions.get_price("gemini", "test-model")["input_price"] == Decimal("0.75")
+    assert client.post(f"{PRICES}/{item['id']}/approve", json={**answer, "checked": True}).status_code == 200
+    assert versions.get_price("gemini", "test-model")["input_price"] == Decimal("1.5")
+    assert versions.get_price("gemini", "test-model")["created_by"] == "boss"
+    assert client.post(f"{PRICES}/{item['id']}/approve", json={**answer, "checked": True}).status_code == 400
+    assert admin_actions(client).count("approved synced price") == 1   # one change, one log entry
+
+
+def test_the_page_must_say_which_price_it_showed(client, price_file):
+    price_file("test-model", 3, 4)
+    client.post(f"{PRICES}/sync")
+    item = synced(client)
+    assert item["live"] is None and item["changes"]["input"]["percent"] is None
+    assert client.post(f"{PRICES}/{item['id']}/approve", json={"checked": True}).status_code == 422
+    versions.create_version("gemini", "test-model", "9", "9", effective_from=versions.now(), source="fallback")
+    late = client.post(f"{PRICES}/{item['id']}/approve", json={"checked": True, "live_version_id": None})
+    assert late.status_code == 400 and "changed since" in late.json()["detail"]
+
+
+def test_reject_and_keep_using_from_the_dashboard(client, price_file):
+    versions.create_version("gemini", "test-model", "1", "2", effective_from=versions.now(), source="fallback")
+    price_file("test-model", 3, 4)
+    client.post(f"{PRICES}/sync")
+    assert client.post(f"{PRICES}/{synced(client)['id']}/reject").status_code == 200
+    assert synced(client)["state"] == "rejected"
+    price_file("test-model", 0, 0)
+    client.post(f"{PRICES}/sync")
+    item = synced(client)
+    assert (item["state"], item["skipped"], item["kept"], item["changes"]) == ("no_price", "zero", False, {})
+    assert client.post(f"{PRICES}/{item['id']}/keep").status_code == 200
+    assert synced(client)["kept"] is True and versions.get_price("gemini", "test-model")["input_price"] == 1
+    assert {"rejected synced price", "kept the price of a model", "synced prices"} <= set(admin_actions(client))
+
+
+def test_an_own_price_is_replaced_only_with_a_second_confirmation(client, price_file):
+    providers.save_provider("gemini", model="test-model", price_in="3", price_out="3")
+    price_file("test-model", 1, 2)
+    client.post(f"{PRICES}/sync")
+    item = synced(client)
+    assert item["state"] == "admin_price"
+    answer = {"live_version_id": item["live"]["version_id"], "checked": True}
+    assert client.post(f"{PRICES}/{item['id']}/approve", json=answer).status_code == 400
+    assert versions.get_price("gemini", "test-model")["source"] == "manual"
+    assert client.post(f"{PRICES}/{item['id']}/approve", json={**answer, "replace_admin_price": True}).status_code == 200
+    assert versions.get_price("gemini", "test-model")["source"] == "reference"
+
+
+def test_a_failed_sync_says_why_and_keeps_the_last_list(client, price_file, monkeypatch):
+    price_file("test-model", 3, 4)
+    client.post(f"{PRICES}/sync")
+    before = client.get(PRICES).json()
+
+    def offline(transport=None):
+        raise pricing_litellm.PriceDownloadError("The price file could not be downloaded. Check the internet connection.")
+
+    monkeypatch.setattr(pricing_litellm, "download", offline)
+    failed = client.post(f"{PRICES}/sync")
+    assert failed.status_code == 400 and "internet connection" in failed.json()["detail"]
+    assert client.get(PRICES).json() == before and admin_actions(client).count("synced prices") == 1
