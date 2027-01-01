@@ -135,7 +135,7 @@ def test_asking_from_the_page_uses_the_same_checks():
     assert client.post(ASK, json={"provider": "gemini", "prompt": "hi"}, headers=h).status_code == 403   # not allowed
     budgets.set_budget("Engineering", 0.0001)
     from app.governance.db import log_request
-    log_request(user_name="alice", provider="groq", model="m", prompt_tokens=1, completion_tokens=1,
+    log_request(user_name="alice", department="Engineering", provider="groq", model="m", prompt_tokens=1, completion_tokens=1,
                 total_tokens=2, cost_usd=1.0, status_code=200, success=True, latency_ms=1, error=None)
     r = client.post(ASK, json={"provider": "groq", "prompt": "hi"}, headers=h)
     assert r.status_code == 429 and "budget" in r.json()["detail"]

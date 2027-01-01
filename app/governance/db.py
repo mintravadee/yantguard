@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS requests (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at        TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     user_name         TEXT,            -- filled in Step 3
+    department        TEXT,            -- snapshot at authentication time; NULL if no authenticated user
     provider          TEXT,
     model             TEXT,
     prompt_tokens     INTEGER,
@@ -282,6 +283,25 @@ def _upgrade_money(conn):
     conn.execute("INSERT INTO governance_migrations(name) VALUES ('decimal_usd')")
 
 
+def _upgrade_request_department(conn):
+    """Use the pricing upgrade transaction so the column, backfill, and marker commit together."""
+    if conn.execute("SELECT 1 FROM governance_migrations WHERE name='request_department'").fetchone():
+        return
+    if "department" not in {r["name"] for r in conn.execute("PRAGMA table_info(requests)")}:
+        conn.execute("ALTER TABLE requests ADD COLUMN department TEXT")
+    conn.execute(
+        """UPDATE requests
+           SET department = (
+               SELECT d.name
+               FROM users u
+               JOIN departments d ON d.id = u.department_id
+               WHERE u.name = requests.user_name
+           )
+           WHERE department IS NULL AND user_name IS NOT NULL"""
+    )
+    conn.execute("INSERT INTO governance_migrations(name) VALUES ('request_department')")
+
+
 def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(SCHEMA)
@@ -295,6 +315,7 @@ def init_db() -> None:
 
         upgrade(conn)
         _upgrade_money(conn)
+        _upgrade_request_department(conn)
     _look_after_old_chats()
 
 
@@ -341,6 +362,7 @@ def log_request(
     latency_ms=None,
     error=None,
     user_name=None,
+    department=None,
     cost_usd=None,
     price_version_id=None,
 ) -> None:
@@ -348,9 +370,9 @@ def log_request(
     with get_conn() as conn:
         conn.execute(
             """INSERT INTO requests
-               (user_name, provider, model, prompt_tokens, completion_tokens,
+               (user_name, department, provider, model, prompt_tokens, completion_tokens,
                 total_tokens, cost_usd, status_code, success, latency_ms, error, price_version_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (user_name, provider, model, prompt_tokens, completion_tokens,
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (user_name, department, provider, model, prompt_tokens, completion_tokens,
              total_tokens, _stored_cost(cost_usd), status_code, int(success), latency_ms, error, price_version_id),
         )

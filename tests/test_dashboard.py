@@ -22,7 +22,7 @@ def seed():
     users.create_department("Eng")
     users.create_user("alice", "Eng")
     budgets.set_budget("Eng", 1.0)
-    log_request(user_name="alice", provider="groq", model="m", total_tokens=15, cost_usd=0.9,
+    log_request(user_name="alice", department="Eng", provider="groq", model="m", total_tokens=15, cost_usd=0.9,
                 status_code=200, success=True, latency_ms=100)
     security.write_audit("alice", "Eng", "groq", [{"rule": "email", "action": "mask", "count": 1}])
 
@@ -168,14 +168,15 @@ def test_filter_rules_need_an_admin():
 
 def test_request_log_endpoint(client):
     for _ in range(3):
-        log_request(user_name="alice", provider="groq", status_code=400, success=False, latency_ms=1, error="x")
+        log_request(user_name="alice", department="Eng", provider="groq", status_code=400, success=False, latency_ms=1, error="x")
     d = client.get("/dashboard/api/requests?limit=2").json()
     assert len(d["requests"]) == 2 and d["more"] is True and d["users"] == ["alice"] and d["providers"] == ["groq"]
+    assert d["departments"] == ["Eng"] and d["has_no_department"] is False
     last = d["requests"][-1]
     older = client.get("/dashboard/api/requests", params={"before_time": last["time"], "before_id": last["id"]}).json()
     assert len(older["requests"]) == 2 and older["more"] is False and "users" not in older
     assert [r["outcome"] for r in client.get("/dashboard/api/requests?outcome=answered").json()["requests"]] == ["Answered"]
-    for bad in ("limit=0", "limit=501", "days=0", "before_id=-1", "outcome=" + "x" * 21):
+    for bad in ("limit=0", "limit=501", "days=0", "before_id=-1", "outcome=" + "x" * 21, "department=" + "x" * 61):
         assert client.get("/dashboard/api/requests?" + bad).status_code == 422, bad
     assert TestClient(app, client=("127.0.0.1", 50001)).get("/dashboard/api/requests").status_code == 401
 
@@ -223,7 +224,7 @@ def test_moving_a_user_to_another_department(client):
     users.create_department("Ops")
     assert client.post(f"{USERS}/alice/department", json={"department": "Ops"}).status_code == 200
     assert user_row(client, "alice")["department"] == "Ops"
-    assert budgets.budget_status("Ops")["spent"] == Decimal("0.9") and budgets.budget_status("Eng")["spent"] == 0  # spending follows
+    assert budgets.budget_status("Eng")["spent"] == Decimal("0.9") and budgets.budget_status("Ops")["spent"] == 0
     assert client.post(f"{USERS}/alice/department", json={"department": "Nope"}).status_code == 400
     assert client.post(f"{USERS}/ghost/department", json={"department": "Eng"}).status_code == 400
     assert user_row(client, "alice")["department"] == "Ops" and user_row(client, "alice")["last_used"]
@@ -232,3 +233,54 @@ def test_moving_a_user_to_another_department(client):
 def test_made_up_passwords_are_long_random_and_accepted():
     many = {admins.new_password() for _ in range(200)}
     assert len(many) == 200 and all(re.fullmatch(r"([a-z]{4}-){3}\d{2}", p) for p in many)
+
+
+def test_dashboard_department_filter_move_note_and_usage_users_api(client):
+    html = client.get("/dashboard").text
+    assert 'id="log-department"' in html
+    assert "Past spending stays with the previous department." in html
+    assert "counts for the new department too" not in html
+
+    users.create_department("Sales")
+    users.create_department("HR")
+    users.create_department("(no user)")
+    users.create_user("Ann", "Sales")
+    users.create_user("Literal", "(no user)")
+    log_request(user_name="Ann", department="Sales", provider="groq", model="m", total_tokens=100, cost_usd="80",
+                status_code=200, success=True, latency_ms=10)
+    users.move_user("Ann", "HR")
+    log_request(user_name="Ann", department="HR", provider="groq", model="m", total_tokens=20, cost_usd="5",
+                status_code=200, success=True, latency_ms=10)
+    log_request(user_name="Literal", department="(no user)", provider="groq", model="m", total_tokens=5, cost_usd="2",
+                status_code=200, success=True, latency_ms=10)
+    log_request(user_name=None, department=None, provider="groq", status_code=401, success=False, latency_ms=5, error="bad")
+
+    # Summary returns Ann once with total + per-department breakdown.
+    summary = client.get("/dashboard/api/summary?days=30").json()
+    ann = next(u for u in summary["by_user"] if u["user"] == "Ann")
+    assert ann["cost_usd_exact"] == "85.000000000000"
+    assert [(d["department"], d["cost_usd_exact"]) for d in ann["departments"]] == [
+        ("Sales", "80.000000000000"),
+        ("HR", "5.000000000000"),
+    ]
+
+    # Department-specific employee API filters before USER_LIMIT (>100 global users).
+    users.create_department("Bulk")
+    for i in range(105):
+        log_request(user_name=f"bulk-{i:03d}", department="Bulk", provider="groq", model="m",
+                    total_tokens=10, cost_usd=str(200 + i), status_code=200, success=True, latency_ms=10)
+    sales_api = client.get("/dashboard/api/usage/users", params={"days": 30, "department": "Sales"}).json()
+    assert [(u["user"], u["cost_usd_exact"]) for u in sales_api["users"]] == [("Ann", "80.000000000000")]
+    assert sales_api["user_limit"] == 100
+    assert TestClient(app, client=("127.0.0.1", 50001)).get("/dashboard/api/usage/users").status_code == 401
+
+    # Request log API filters by department, user, both, no_department, and literal "(no user)".
+    sales_ann = client.get("/dashboard/api/requests", params={"user": "Ann", "department": "Sales"}).json()
+    assert len(sales_ann["requests"]) == 1 and sales_ann["requests"][0]["cost_usd_exact"] == "80.000000000000"
+    assert sales_ann["has_no_department"] is True and "(no user)" in sales_ann["departments"]
+
+    only_null = client.get("/dashboard/api/requests", params={"no_department": "true"}).json()["requests"]
+    assert len(only_null) == 1 and only_null[0]["department"] is None and only_null[0]["status_code"] == 401
+
+    only_literal = client.get("/dashboard/api/requests", params={"department": "(no user)"}).json()["requests"]
+    assert len(only_literal) == 1 and only_literal[0]["user"] == "Literal" and only_literal[0]["department"] == "(no user)"
