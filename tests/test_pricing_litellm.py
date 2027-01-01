@@ -26,6 +26,11 @@ def serve(body=b"{}", status=200):
     return httpx.MockTransport(lambda request: httpx.Response(status, content=body))
 
 
+@pytest.fixture(autouse=True)
+def clean_provider_env(clean):
+    """Ignore provider keys loaded from a developer's .env during full-suite runs."""
+
+
 def test_costs_for_one_token_become_exact_prices_per_million():
     body = b'''{"gemini/test-model": {"litellm_provider": "gemini",
                 "input_cost_per_token": 7.5e-07, "output_cost_per_token": 0.00000012345678901234567}}'''

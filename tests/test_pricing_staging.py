@@ -48,7 +48,7 @@ def review(**options):
 
 
 @pytest.fixture(autouse=True)
-def provider():
+def provider(clean):
     providers.add_provider("gemini", model="test-model", api_key="fake-key-1")
 
 
