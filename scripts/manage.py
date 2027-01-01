@@ -17,11 +17,22 @@ r"""Admin commands for Yant Guard users and API keys. Run from the repo root:
 """
 import argparse
 import sys
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.governance import budgets, security, users  # noqa: E402
+
+
+def _budget_amount(value: str) -> Decimal:
+    try:
+        amount = Decimal(value)
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError("Enter a finite budget amount in USD.") from None
+    if not amount.is_finite():
+        raise argparse.ArgumentTypeError("Enter a finite budget amount in USD.")
+    return amount
 
 
 def main() -> int:
@@ -46,7 +57,7 @@ def main() -> int:
     sub.add_parser("permissions")
     b = sub.add_parser("set-budget", help="monthly USD limit for a department (0 removes it)")
     b.add_argument("department")
-    b.add_argument("amount", type=float)
+    b.add_argument("amount", type=_budget_amount)
     sub.add_parser("budgets")
     sub.add_parser("rules")
     sr = sub.add_parser("set-rule", help="mask, block or off")
@@ -90,13 +101,13 @@ def main() -> int:
                 print(f"'{a.department}' no longer has a budget.")
             else:
                 budgets.set_budget(a.department, a.amount)
-                print(f"'{a.department}' may spend ${a.amount:.2f} per month.")
+                print(f"'{a.department}' may spend ${a.amount:.4f} per month.")
         elif a.cmd == "budgets":
             for r in budgets.all_budget_status():
                 if r["limit"] is None:
                     print(f"{r['department']:<15} no budget (spent ${r['spent']:.4f})")
                 else:
-                    print(f"{r['department']:<15} ${r['spent']:.4f} / ${r['limit']:.2f} ({r['percent']}%) {r['state']}")
+                    print(f"{r['department']:<15} ${r['spent']:.4f} / ${r['limit']:.4f} ({r['percent']}%) {r['state']}")
         elif a.cmd == "rules":
             for rule, action in security.get_rule_actions().items():
                 print(f"{rule:<12} {action}")

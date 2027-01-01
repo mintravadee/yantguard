@@ -1,4 +1,5 @@
 """v0.3.0: the user page (/app) - sign in with an API key, ask, see your own usage."""
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -82,6 +83,23 @@ def test_me_never_shows_keys_or_addresses():
 def test_me_hides_a_provider_that_was_removed():
     providers.delete_provider("acme")
     assert [p["name"] for p in client.get(ME, headers=key("alice")).json()["providers"]] == ["groq"]
+
+
+def test_me_budget_exact_fields_and_legacy_numbers():
+    budgets.set_budget("Engineering", Decimal("123456.123456789123"))
+    b = client.get(ME, headers=key("alice")).json()["budget"]
+    assert b["limit_exact"] == b["remaining_exact"] == "123456.123456789123"
+    assert b["spent_exact"] == "0.000000000000"
+    assert all(isinstance(b[k], (int, float)) for k in ("limit", "spent", "remaining"))
+    unlimited = client.get(ME, headers=key("ivy")).json()["budget"]
+    assert unlimited["limit_exact"] is unlimited["remaining_exact"] is None
+    assert unlimited["spent_exact"] == "0.000000000000"
+
+
+def test_budget_display_prefers_exact_fields():
+    js = client.get("/app/static/app.js").text
+    assert "money(b.limit_exact ?? b.limit)" in js
+    assert "money(b.remaining_exact ?? b.remaining)" in js
 
 
 def test_budget_is_the_users_own_department():
