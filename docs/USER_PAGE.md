@@ -4,7 +4,7 @@ Employees do not need the dashboard or any code. **YantChat** is what they use (
 `http://127.0.0.1:8000/app`) and create an account and sign in with their email.
 
 ## Only in the YantChat app
-Employees chat in the **YantChat app** (`YantChat.exe`), not in a web browser. The app window identifies itself to
+Employees chat in the **YantChat app** (`YantChat.exe` on Windows or `YantChat.app` on Apple Silicon Macs). The app window identifies itself to
 the server, and the server answers the page, its files and its data (`/app`, `/app/static`, `/app/api`)
 only to that window. A browser that opens `/app` sees a short page saying to use the YantChat app.
 
@@ -13,8 +13,8 @@ only to that window. A browser that opens `/app` sees a short page saying to use
   scripts that have a valid key, and the admin dashboard has its own sign-in.
 - To allow browsers anyway (for testing), start the server with `YANTGUARD_APP_ONLY=false`.
 - `YantChat.exe --browser` (or `YantGuard.exe --user --browser`) (local server only) switches the gate off for that run.
-- If the app window cannot open (missing WebView2), user mode shows an error instead of opening a browser.
-- After updating, rebuild the app (`scripts\build_desktop.bat`) so employees get the new window.
+- If the employee window cannot open, YantChat exits. On macOS, check `yantguard.log` in the data folder.
+- Rebuild with `scripts\build_desktop.bat` on Windows or `bash scripts/build_desktop.sh` on macOS.
 
 > **Temporary (same-computer use):** for now YantChat can run on the same computer as Yant Guard. With no
 > `server.txt` and no `--server`, `YantChat.exe` connects to the Yant Guard server on this computer
@@ -23,6 +23,27 @@ only to that window. A browser that opens `/app` sees a short page saying to use
 > error again, or add a first-run "server address" screen.
 
 ## Giving YantChat to employees
+
+### macOS (Apple Silicon)
+
+Give employees the complete `dist/YantChat.app` bundle from the [desktop build](../desktop/README.md).
+Drag it to Applications. To connect to a company server, create the folder
+`~/Library/Application Support/YantGuard/data/` if needed. Put the address supplied by
+your administrator in a plain-text file named `server.txt` there. Use the base URL
+without `/app`. Leave the contents of the signed bundle unchanged.
+
+Alternatively, quit YantChat and run this once in Terminal. Replace the example with your server address.
+
+```bash
+open -a YantChat --args --server http://it-pc:8000
+```
+
+YantChat saves the address in the same `server.txt` file.
+On later launches, double-click YantChat.app. Without a saved address, open YantGuard.app
+first on the same Mac so YantChat can connect to `http://127.0.0.1:8000`.
+
+### Windows
+
 `scripts\build_desktop.bat` makes both programs in `dist\YantGuard\`: `YantGuard.exe` (administrator) and
 `YantChat.exe` (employees). Copy the folder to the employees' computers, and before that put a file
 **`server.txt`** next to `YantChat.exe` containing the server address, for example `http://192.168.1.20:8000`.
@@ -67,7 +88,7 @@ Nobody else can open their saved chats, and the request log holds no message tex
   stored hashed and accepted in the `X-API-Key` header, so the permission, budget and security-filter checks
   are the same as for API keys. API keys still work for scripts.
 
-## In the desktop app
+## In the Windows desktop app
 Employees use **YantChat** (`YantChat.exe`, built next to `YantGuard.exe`). Put `server.txt` with the server address next to it,
 or start it once with `YantChat.exe --server http://it-pc:8000` (the address is remembered).
 The administrator shares the server with `YantGuard.exe --share`; from other computers only `/app` and the

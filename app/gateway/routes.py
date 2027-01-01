@@ -11,8 +11,11 @@ from groq import APIConnectionError, APIStatusError, APITimeoutError
 from app.gateway import gemini_client, groq_client, openai_compat, retry
 from app.gateway.schemas import GatewayRequest, GatewayResponse
 from app.governance import providers
+from app.paths import is_packaged_macos
 
-load_dotenv()
+# The packaged Mac launcher already checked its settings. A search here can reach the source repo.
+if not is_packaged_macos():
+    load_dotenv()
 
 logger = logging.getLogger(__name__)
 
