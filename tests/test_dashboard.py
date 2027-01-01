@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
-from app.governance import accounts, admins, budgets, pricing_litellm, providers, security, users
+from app.governance import accounts, admins, budgets, pricing_litellm, pricing_staging, providers, security, users
 from app.governance import pricing_versions as versions
 from app.governance.db import log_request
 from app.main import app
@@ -355,3 +355,65 @@ def test_a_failed_sync_says_why_and_keeps_the_last_list(client, price_file, monk
     failed = client.post(f"{PRICES}/sync")
     assert failed.status_code == 400 and "internet connection" in failed.json()["detail"]
     assert client.get(PRICES).json() == before and admin_actions(client).count("synced prices") == 1
+
+
+def script_part(js, start, end):
+    return js[js.index(start):js.index(end, js.index(start))]
+
+
+def test_model_prices_are_on_the_providers_page_and_load_with_it(client):
+    html = client.get("/dashboard").text
+    js = client.get("/dashboard/static/dashboard.js").text
+    page = html[html.index('id="tab-providers"'):html.index('id="tab-settings"')]
+    assert page.index('id="m-providers"') < page.index('id="sync-prices"') < page.index('id="m-prices"')
+    assert "not official" in page and "until you approve it" in page
+    loading = script_part(js, "async function loadManage()", "\n}\n")
+    assert "/dashboard/api/prices" in loading and "renderPrices()" in loading
+    assert "prices.ok ?" in loading   # a problem with the prices must not empty the other lists
+
+
+def test_a_price_is_approved_on_screen_only_after_the_tick(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    controls = script_part(js, "function approveControls(", "\n}\n")
+    assert controls.count("ok.disabled = !tick.checked") == 2   # when it is drawn and when the tick changes
+    assert "checked: tick.checked" in controls
+    assert "I checked this with the provider's price page" in controls
+    assert "live_version_id: item.live ? item.live.version_id : null" in controls   # the price that was on screen
+    assert "replace_admin_price: !!confirmText" in controls and "await sure(confirmText" in controls
+    assert 'approveControls(item, "Approve")' in script_part(js, "const waitingRow", ";\n")   # never replaces an own price
+    assert "Stop using your own price" in script_part(js, "function ownRow(", "\n}\n")
+
+
+def test_a_model_missing_from_the_price_list_offers_two_choices(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    row = script_part(js, "function missingRow(", "\n}\n")
+    assert '"Change model or price"' in row and 'openProviderEdit(p, "model")' in row
+    assert '"Keep using"' in row and "await sure(" in row and "reminded in 30 days" in row
+    assert row.index("if (!item.live) return") < row.index('"Keep using"')   # without a price there is nothing to keep
+    skipped = script_part(js, "const SKIPPED = {", "};")
+    for reason in (pricing_litellm.NOT_FOUND, pricing_litellm.INCOMPLETE, pricing_litellm.ZERO, pricing_litellm.CONFLICT):
+        assert f"  {reason}: " in skipped
+
+
+def test_every_price_state_has_a_place_on_the_page(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    page = script_part(js, "function renderPrices(", "\n}\n")
+    for state in (pricing_staging.WAITING, pricing_staging.UNCHANGED, pricing_staging.ADMIN_PRICE,
+                  pricing_staging.NO_PRICE, pricing_staging.APPROVED, pricing_staging.REJECTED):
+        assert f'of("{state}")' in page, state
+
+
+def test_needs_attention_never_questions_an_own_price(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    todo = script_part(js, "function priceTodo(", "\n}\n")
+    assert '"waiting"' in todo and "isMissing" in todo and "priceData.stale" in todo
+    assert "admin_price" not in todo and "ownRow" not in todo
+    assert "change.flagged && !own" in script_part(js, "function priceLine(", "\n}\n")
+    assert 'item.state === "admin_price"' in script_part(js, "function priceRow(", "\n}\n")
+    assert "rows.push(...prices)" in script_part(js, "function renderTodo(", "\n}\n")
+
+
+def test_saving_without_a_price_asks_first(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    assert js.count('"Save without a price")') == 2   # add and edit windows
+    assert js.count("requests are blocked until you set one.") == 2

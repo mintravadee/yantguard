@@ -5,7 +5,7 @@ Open `/dashboard` (or the YantGuard desktop app). Files: `app/dashboard/static/`
 ## Pages (left menu)
 - **Monitor:** Overview, Usage (numbers for the period, departments, users, outcomes, models), Security (what the filter caught, editable filter rules, audit entries), Request log.
 - **Manage:** People (sign-up requests, users and API keys, email logins, departments, allowed providers and budgets), Providers (add, test, edit, remove AI providers), Settings (admins, sign-ups, employee app address, backup, admin activity).
-- A red number on **People** counts waiting sign-up requests; **Providers** shows "!" when no AI provider is set up.
+- A red number on **People** counts waiting sign-up requests; **Providers** shows "!" when no AI provider is set up, a provider has a problem, or synced prices need a look.
 
 ## Overview
 From top to bottom:
@@ -34,7 +34,15 @@ One line per request, newest first and grouped by day: time, user, result, cost.
 - One line each: status, model, cost this month. Statuses: Working, No price set, Not tested yet, No key, and what the last test said (Key rejected, No credit left, Busy or out of quota, Model not found, Too slow, Cannot be reached, Not working). Failed tests and missing prices also show under Needs attention.
 - The last test result is stored (`provider_tests`: never a key or an answer) and cleared when the settings change. An answer after a failed test also counts as Working.
 - **+ Add provider** has three steps: choose, connect (the key is checked), and finish (model, price, who can use it). Known prices are offered; an unknown price is asked for and never guessed.
-- A line opens for Test again, Change key, Model and price, Remove, and who can use it.
+- A line opens for Test again, Change key, Model and price, Remove, and who can use it. Saving a model without a price asks first, because its requests are blocked.
+
+### Model prices
+- **Sync prices** downloads LiteLLM's public price list and compares it with the prices in use. The list is not official, and nothing changes until an admin approves a price.
+- **Waiting for review:** old and new price per 1M tokens, one model at a time. Changes above 50% are marked "Over 50%". **Approve** works only after the tick "I checked this with the provider's price page". **Reject** keeps the old price.
+- **No price in the latest sync:** the model of a provider that the list does not have, or has without a usable price (0, incomplete or conflicting). **Keep using** warns first, keeps the price and reminds again after 30 days. **Change model or price** opens the provider's window. A model without any price stays blocked.
+- **Your own prices:** prices an admin entered are never replaced or flagged by a sync. **Use synced price** switches one model after the tick and a second confirmation.
+- Needs attention lists prices waiting for review, models missing from the list, and a last sync older than 30 days.
+- Every sync, approval, rejection and "Keep using" is in the admin activity. API: `GET /dashboard/api/prices`, and `POST` to `/prices/sync`, `/prices/{id}/approve`, `/prices/{id}/reject` and `/prices/{id}/keep`.
 
 ## Security
 - **Filter status:** on, or a red warning when `YANTGUARD_FILTER=false` switches it off for the whole server. The Overview shows the same warning.

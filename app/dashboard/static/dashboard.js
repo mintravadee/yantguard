@@ -213,7 +213,8 @@ function renderTodo() {
   $("badge-people").textContent = signups.length; $("badge-people").hidden = !signups.length;
   $("signup-count").textContent = signups.length; $("signup-count").hidden = !signups.length;
   const troubled = (providerData || []).map((p) => [p, providerState(p)]).filter(([, state]) => state[0] === "failed" || state[0] === "refused");
-  $("badge-providers").textContent = "!"; $("badge-providers").hidden = !noProvider && !troubled.length;
+  const prices = priceTodo();
+  $("badge-providers").textContent = "!"; $("badge-providers").hidden = !noProvider && !troubled.length && !prices.length;
   renderSetup();                  // the first-run card already asks for a missing provider, so it is not repeated below
 
   const box = $("todo"), active = document.activeElement;
@@ -227,6 +228,7 @@ function renderTodo() {
   });
   troubled.forEach(([p, [kind, words]]) => rows.push(attentionRow("warning", p.label, kind === "failed" ? "is not working: " + words.toLowerCase() : words === "No key" ? "has no key" : "has no price, so its requests are blocked",
     button("Open", () => { openProvider = p.name; showTab("providers"); }))));
+  rows.push(...prices);
   const known = manageData && providerData && summaryData, open = rows.length + Math.max(0, signups.length - MAX_SIGNUP_ROWS - 1);
   box.replaceChildren(); box.classList.toggle("calm", !rows.length);
   box.hidden = !rows.length && (!known || !$("setup").hidden);      // never say "all good" before everything has loaded
@@ -943,7 +945,7 @@ function providerState(p) {
   return (t && t.ok) || answered ? ["good", "Working"] : ["untested", "Not tested yet"];
 }
 const providerUsers = (name) => (manageData ? manageData.departments.filter((d) => d.providers.includes(name)) : []);
-const priceText = (p) => p.price_in == null ? "Not set, so requests are blocked" : "$" + p.price_in + " in, $" + p.price_out + " out per 1M tokens";
+const priceText = (p) => p.price_in == null ? "Not set, so requests are blocked" : "$" + p.price_in + " in, $" + p.price_out + " out per 1M tokens" + (p.price_source === "reference" ? " (reference price, estimated)" : "");
 function providerDetails(p) {
   const box = el("div", { class: "details-box" }), actions = el("div", { class: "inline" }), departments = manageData ? manageData.departments : [];
   actions.append(button("Test again", () => testProvider(p)), button("Change key", () => openProviderEdit(p, "key")), button("Model and price", () => openProviderEdit(p, "model")));
@@ -1035,6 +1037,7 @@ async function saveNewProvider() {
   if (!model) throw new Error("Choose a model.");
   if ((priceIn === null) !== (priceOut === null)) throw new Error("Enter both prices, or leave both empty.");
   if (priceIn === null && !wizard.known && !$("pv-unknown").checked) throw new Error("Enter the price, or tick that you do not know it yet.");
+  if (priceIn === null && !wizard.known && !await sure("Save " + model + " without a price? Its requests are blocked until you set one.", "Save without a price")) throw new Error("Not saved. Enter both prices first.");
   const r = await post("/providers", { name: $("pv-name").value.trim(), label: p.custom ? $("pv-name").value.trim() : p.local ? "Local model" : p.label, base_url: $("pv-url").value.trim() || null,
     model: model, api_key: $("pv-key").value.trim() || null, price_in: priceIn, price_out: priceOut, new: true });
   const chosen = [...$("pv-departments").querySelectorAll("input:checked")].map((x) => x.value);
@@ -1076,6 +1079,7 @@ $("form-provider-edit").addEventListener("submit", async (ev) => {
   // A price nobody typed (from the built-in list) stays that way: sending it back would mark it as entered by an admin.
   const untouched = $("pe-model").value.trim() === p.model && priceIn === p.price_in && priceOut === p.price_out && !["manual", "migration"].includes(p.price_source);
   if (editPart === "key" && !key && p.key_hint) { dialogError($("pe-error"), new Error("Paste the new key.")); return; }
+  if (editPart === "model" && priceIn === null && priceOut === null && !await sure("Save " + $("pe-model").value.trim() + " without a price? If it has no approved or built-in price, its requests are blocked until you set one.", "Save without a price")) return;
   try {
     await post("/providers", { name: p.name, label: p.label, base_url: p.base_url ? $("pe-url").value.trim() : null, model: $("pe-model").value.trim() || null, api_key: key || null, price_in: untouched ? null : priceIn, price_out: untouched ? null : priceOut, new: false });
     closeDialog($("provider-edit-dialog")); await testProvider(p); load();
@@ -1084,6 +1088,95 @@ $("form-provider-edit").addEventListener("submit", async (ev) => {
 $("pe-cancel").addEventListener("click", () => closeDialog($("provider-edit-dialog")));
 $("provider-edit-dialog").addEventListener("close", () => { $("pe-key").value = ""; $("pe-model").oninput = null; });
 
+// ---- synced prices: nothing changes until an admin approves it, one model at a time
+let priceData = null;
+const checkedPrices = new Set(), openPriceGroups = new Set();      // kept when the list is drawn again
+const SKIPPED = {
+  not_found: "was not found in the latest price sync. It may be retired, so check with the provider.",
+  zero: "has a price of 0 in the price list. It may be free or billed in another way, so check with the provider.",
+  incomplete: "has no complete price in the price list. Check with the provider.",
+  conflict: "has two different prices in the price list. Check with the provider.",
+};
+const providerOf = (item) => (providerData || []).find((p) => p.name === item.provider);
+const livePrice = (item) => "$" + item.live.in + " in, $" + item.live.out + " out per 1M tokens";
+const isMissing = (item) => item.state === "no_price" && item.in_use && !item.kept;
+function priceLine(label, change, own) {
+  const percent = change.percent === null ? "" : " (" + (Number(change.percent) > 0 ? "+" : "") + Number(change.percent) + "%)";
+  const text = change.status === "new" ? "$" + change.new + " (no price now)" : change.status === "unchanged" ? "$" + change.new + " (no change)" : "$" + change.current + " \u2192 $" + change.new + percent;
+  const line = el("span", { class: "price-line" }, label + " " + text);
+  if (change.flagged && !own) line.appendChild(el("strong", { class: "status-exceeded" }, " Over 50%"));   // an own price is never questioned
+  return line;
+}
+function priceRow(item, text, ...actions) {
+  const row = el("div", { class: "row" }), words = el("div", { class: "row-main" }), p = providerOf(item);
+  words.append(el("strong", {}, item.model), document.createTextNode(" " + text), el("span", { class: "price-line" }, p ? p.label : item.provider));
+  if (item.changes.input) words.append(...["input", "output"].map((t) => priceLine(t === "input" ? "Input" : "Output", item.changes[t], item.state === "admin_price")));
+  if (item.long_prompt) words.append(el("span", { class: "price-line" }, "Long prompts cost more than this."));
+  row.append(words, ...actions); return row;
+}
+async function decidePrice(item, what, body, done) {
+  checkedPrices.delete(item.id);
+  if (!await act(() => post("/prices/" + item.id + "/" + what, body), done)) await loadManage();       // show what is true now
+}
+function approveControls(item, label, confirmText) {       // the tick is required by the server as well
+  const box = el("label", { class: "tick" }), tick = el("input", { type: "checkbox" });
+  const ok = button(label, async () => {
+    if (confirmText && !await sure(confirmText, label)) return;
+    await decidePrice(item, "approve", { live_version_id: item.live ? item.live.version_id : null, checked: tick.checked, replace_admin_price: !!confirmText }, item.model + " now uses the new price.");
+  }, "add");
+  tick.checked = checkedPrices.has(item.id); ok.disabled = !tick.checked;
+  tick.addEventListener("change", () => { ok.disabled = !tick.checked; if (tick.checked) checkedPrices.add(item.id); else checkedPrices.delete(item.id); });
+  box.append(tick, document.createTextNode("I checked this with the provider's price page")); return [box, ok];
+}
+const waitingRow = (item) => priceRow(item, "has a new price", ...approveControls(item, "Approve"),
+  button("Reject", () => decidePrice(item, "reject", {}, item.model + " keeps its price.")));
+function missingRow(item) {
+  const change = button("Change model or price", () => { const p = providerOf(item); if (p) openProviderEdit(p, "model"); });
+  if (!item.live) return priceRow(item, SKIPPED[item.skipped] + " It has no price, so its requests are blocked.", change);
+  return priceRow(item, SKIPPED[item.skipped] + " Still using " + livePrice(item) + ".", button("Keep using", async () => {
+    if (await sure("Keep using " + item.model + "?\nThis model " + SKIPPED[item.skipped] + "\n\u2022 The cost may be wrong if the price has changed.\n\u2022 Requests may fail if the provider has retired this model.\nCurrent price: " + livePrice(item), "Keep using"))
+      await decidePrice(item, "keep", {}, item.model + " keeps its price. You will be reminded in 30 days.");
+  }), change);
+}
+function ownRow(item) {
+  if (!item.changes.input) return priceRow(item, "uses your price: " + livePrice(item));
+  return priceRow(item, "uses your price: " + livePrice(item), ...approveControls(item, "Use synced price",
+    "Stop using your own price for " + item.model + "? It changes from " + livePrice(item) + " to $" + item.changes.input.new + " in, $" + item.changes.output.new + " out. You can enter your own price again at any time."));
+}
+function priceGroup(title, items, row, folded) {
+  if (!items.length) return [];
+  const box = el(folded ? "details" : "div", { class: "price-group" });
+  box.appendChild(el(folded ? "summary" : "h3", {}, title + " (" + items.length + ")"));
+  if (folded) { box.open = openPriceGroups.has(title); box.addEventListener("toggle", () => { if (box.open) openPriceGroups.add(title); else openPriceGroups.delete(title); }); }
+  box.append(...items.map(row)); return [box];
+}
+function renderPrices() {
+  const box = $("m-prices"), d = priceData; box.replaceChildren(); $("price-synced").textContent = "";
+  if (!d) { box.appendChild(el("p", { class: "status-exceeded" }, "Could not load the synced prices.")); return; }
+  if (!d.synced_at) { box.appendChild(el("p", { class: "muted" }, "No sync yet.")); return; }
+  $("price-synced").textContent = "Last sync: " + ago(d.synced_at) + " by " + d.synced_by;
+  const of = (state) => d.items.filter((i) => i.state === state), missing = d.items.filter(isMissing);
+  box.append(...priceGroup("Waiting for review", of("waiting"), waitingRow), ...priceGroup("No price in the latest sync", missing, missingRow),
+    ...priceGroup("No change", of("unchanged"), (i) => priceRow(i, ""), true),
+    ...priceGroup("Approved", of("approved"), (i) => priceRow(i, "was approved"), true),
+    ...priceGroup("Rejected", of("rejected"), (i) => priceRow(i, "keeps its price"), true),
+    ...priceGroup("Your own prices", of("admin_price"), ownRow, true),
+    ...priceGroup("Not in the latest sync, no action needed", of("no_price").filter((i) => !isMissing(i)), (i) => priceRow(i, i.kept ? "keeps its price, as you chose" : "is not the model of any provider"), true));
+  if (!box.children.length) box.appendChild(el("p", { class: "muted" }, "None of your models can be synced. Enter their prices under Model and price."));
+}
+function priceTodo() {
+  if (!priceData || !priceData.synced_at) return [];
+  const waiting = priceData.items.filter((i) => i.state === "waiting").length, open = () => button("Open", () => showTab("providers"));
+  const rows = priceData.items.filter((i) => isMissing(i) && i.live).map((i) => attentionRow("warning", i.model, "has no usable price in the latest sync", open()));   // without any price it is listed above as blocked
+  if (waiting) rows.unshift(attentionRow("providers", plural(waiting, "synced price"), waiting === 1 ? "is waiting for your review" : "are waiting for your review", open()));
+  if (priceData.stale) rows.push(attentionRow("warning", "Model prices", "were last synced more than 30 days ago", open()));
+  return rows;
+}
+$("sync-prices").addEventListener("click", async (ev) => {
+  const b = ev.currentTarget, words = b.textContent; b.disabled = true; b.textContent = "Syncing ...";
+  await act(() => post("/prices/sync"), "Prices synced. Nothing changes until you approve it."); b.disabled = false; b.textContent = words;
+});
+
 async function loadManage() {
   try {
     const r = await fetch("/dashboard/api/manage", { cache: "no-store" });
@@ -1091,8 +1184,9 @@ async function loadManage() {
     if (!r.ok) throw new Error("The server answered HTTP " + r.status + ".");
     const d = await r.json();
     const pr = (await (await fetch("/dashboard/api/providers", { cache: "no-store" })).json()).providers;
-    manageData = d; providerData = pr;
-    renderDepartments(d); renderSignups(d); renderUsers(d); renderProviders(pr);
+    const prices = await fetch("/dashboard/api/prices", { cache: "no-store" });
+    manageData = d; providerData = pr; priceData = prices.ok ? await prices.json() : null;
+    renderDepartments(d); renderSignups(d); renderUsers(d); renderProviders(pr); renderPrices();
     renderTodo(); if (summaryData) renderModels(summaryData.by_model);      // now the provider names are known
     renderAdminActivity(d.actions);
   } catch (e) { notify("Could not load the management data: " + e.message, false); }

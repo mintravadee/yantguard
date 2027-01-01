@@ -255,6 +255,11 @@ form .tick { margin: 14px 0 0; }
 textarea { resize: vertical; }
 .to-end { margin-left: auto; }
 .card-head h2 { margin: 0; }
+.price-group button:disabled { opacity: .45; cursor: not-allowed; filter: none; }
+.price-group > h3 { margin: 14px 0 0; font-size: 14px; }
+.price-group > summary { cursor: pointer; padding: 10px 0; color: var(--text-2); font-size: 13px; }
+.price-group + .price-group { border-top: 1px solid var(--line); }
+.price-line { display: block; color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; }
 dialog.wide { width: 520px; }
 #rule-ready-box { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--text-2); }
 #rule-ready-box summary { cursor: pointer; }
@@ -311,7 +316,7 @@ button.danger { border-color: var(--bad); }
 button.danger:hover { background: var(--bad); color: #fff; border-color: var(--bad); }
 button.danger-solid { background: var(--bad); color: #fff; border-color: var(--bad); font-weight: 600; }
 #confirm-dialog { width: 400px; }
-#confirm-text { margin: 8px 0 4px; }
+#confirm-text { margin: 8px 0 4px; white-space: pre-line; }
 
 /* ---- hints, headings with an action, first-run card */
 .hint { width: 18px; height: 18px; padding: 0; border-radius: 50%; font-size: 11px; font-weight: 700; line-height: 1; color: var(--muted);
