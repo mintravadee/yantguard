@@ -166,7 +166,10 @@ def me(who: dict = Depends(current_user)):
         "limits": {"prompt_chars": MAX_PROMPT_CHARS, "message_chars": chats.MAX_QUESTION},
         "chat_retention": {"days": chats.KEEP_DAYS, "warn_days": chats.WARN_DAYS},
         "budget": {"state": b["state"], "limit": b["limit"], "spent": b["spent"],
-                   "remaining": b["remaining"], "percent": b["percent"]},
+                   "remaining": b["remaining"], "percent": b["percent"],
+                   "limit_exact": None if b["limit"] is None else format(b["limit"], ".12f"),
+                   "spent_exact": format(b["spent"], ".12f"),
+                   "remaining_exact": None if b["remaining"] is None else format(b["remaining"], ".12f")},
     }
 
 

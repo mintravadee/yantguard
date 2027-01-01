@@ -27,6 +27,12 @@ def seed():
     security.write_audit("alice", "Eng", "groq", [{"rule": "email", "action": "mask", "count": 1}])
 
 
+def test_monthly_cost_visibility_uses_exact_units(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    assert "usdUnits(p.month.cost_usd_exact ?? p.month.cost_usd) > 0n" in js
+    assert "Number(p.month.cost_usd)" not in js
+
+
 def test_pages_and_files_are_served(client):
     r = client.get("/dashboard")
     assert r.status_code == 200 and "Yant Guard" in r.text

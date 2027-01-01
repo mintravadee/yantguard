@@ -971,7 +971,7 @@ function renderProviders(list) {
     const [kind, words] = providerState(p), status = el("span", {}, words), nobody = !providerUsers(p.name).length;
     status.appendChild(el("small", { class: nobody ? "status-warning" : "" }, nobody ? "Nobody can use it yet" : p.test ? "Tested " + ago(p.test.at) : ""));
     box.append(...openRow([el("i", { class: "dot " + kind, "aria-hidden": "true" }), named(p.label, p.model || "No model"), status,
-      el("span", { class: "amount", title: "This month" }, Number(p.month.cost_usd) ? money(p.month.cost_usd_exact ?? p.month.cost_usd) : "")], openProvider === p.name,
+      el("span", { class: "amount", title: "This month" }, usdUnits(p.month.cost_usd_exact ?? p.month.cost_usd) > 0n ? money(p.month.cost_usd_exact ?? p.month.cost_usd) : "")], openProvider === p.name,
     () => { openProvider = openProvider === p.name ? null : p.name; renderProviders(providerData); refocus(box, p.label); }, () => providerDetails(p), "provider-row"));
   });
 }
