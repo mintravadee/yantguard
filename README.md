@@ -63,7 +63,7 @@ Gemini, Groq, and OpenAI-compatible generation requests have a 45-second deadlin
 
 ## Desktop and administration
 
-The desktop app starts its own local gateway and displays the dashboard in a window. See [desktop setup](desktop/README.md) for running from source and Windows packaging.
+The desktop app starts its own local gateway and displays the dashboard in a window. See [desktop setup](desktop/README.md) for instructions on running from source and packaging for Windows and macOS. Both builds include YantGuard for administrators and YantChat for employees. The macOS build targets Apple Silicon.
 
 For terminal administration, run `.venv/bin/python scripts/admin_menu.py` on macOS or `scripts\admin.bat` on Windows after creating the virtual environment.
 
@@ -86,7 +86,7 @@ For terminal administration, run `.venv/bin/python scripts/admin_menu.py` on mac
 | `app/gateway/` | Gateway endpoint, schemas, and Gemini, Groq, and OpenAI-compatible clients |
 | `app/governance/` | SQLite storage, users and API keys, permissions, budgets, prompt filtering, and logs |
 | `app/dashboard/` | Dashboard API and browser interface |
-| `desktop/` | Desktop entry point and Windows PyInstaller recipe |
+| `desktop/` | Desktop entry point and PyInstaller recipe for YantGuard and YantChat on Windows and macOS |
 | `requirements/` | Shared and macOS dependency lists |
 | `scripts/` | Launchers and administration tools |
 | `tests/` | Automated tests |
