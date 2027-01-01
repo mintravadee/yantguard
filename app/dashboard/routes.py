@@ -272,6 +272,10 @@ class PriceApprovalIn(BaseModel):
     replace_admin_price: bool = False   # the admin also confirmed giving up their own price
 
 
+class PriceCancelIn(BaseModel):
+    live_version_id: int | None         # the synced price the page showed
+
+
 class DiscoverIn(BaseModel):
     name: str = Field(min_length=2, max_length=30)
     base_url: str | None = Field(default=None, max_length=300)
@@ -517,9 +521,10 @@ def _price_item(item) -> dict:
                for c in item.comparisons}
     live = None if item.live is None else {
         "version_id": item.live["id"], "source": item.live["source"], **_price_pair(item.live)}
+    before = None if item.before is None else {"source": item.before["source"], **_price_pair(item.before)}
     return {"id": item.id, "provider": item.provider_id, "model": item.model_name, "state": item.state,
             "skipped": item.skipped, "in_use": item.in_use, "kept": item.kept, "long_prompt": item.long_prompt,
-            "live": live, "changes": changes}
+            "live": live, "before": before, "changes": changes}
 
 
 def _decide_price(decide) -> dict:
@@ -555,6 +560,12 @@ def approve_price(item_id: int, body: PriceApprovalIn, admin: dict = Depends(cur
 @protected.post("/prices/{item_id}/reject")
 def reject_price(item_id: int, admin: dict = Depends(current_admin)):
     return _decide_price(lambda: pricing_staging.reject(item_id, admin["username"]))
+
+
+@protected.post("/prices/{item_id}/cancel")
+def cancel_price(item_id: int, body: PriceCancelIn, admin: dict = Depends(current_admin)):
+    return _decide_price(lambda: pricing_staging.cancel(
+        item_id, admin["username"], live_version_id=body.live_version_id))
 
 
 @protected.post("/prices/{item_id}/keep")

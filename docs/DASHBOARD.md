@@ -38,12 +38,13 @@ One line per request, newest first and grouped by day: time, user, result, cost.
 
 ### Model prices
 - One line for each provider: the model it uses and the price in use per 1M tokens. **See other models** opens LiteLLM's public model list in a new tab.
-- **Sync prices** downloads LiteLLM's public price list and compares it with the prices in use. The list is not official, and nothing changes until an admin approves a price.
-- When the list has another price, the line also shows it. A change above 50% is marked "Over 50%". **Approve** starts using the new price and **Reject** keeps the old one.
-- A price an admin entered is marked "(your price)". A sync never replaces or flags it. **Use synced price** switches after a confirmation.
+- **Sync prices** downloads LiteLLM's public price list and compares it with the prices in use. The list is not official, and nothing changes until an admin chooses a synced price.
+- **Use synced price** is on every line that has a price in the list. **Cancel synced price** goes back to the price used before, and says first which price that is. Without an earlier price the model is blocked.
+- When a built-in or synced price differs from the list, the line also shows the new price, and **Reject** keeps the old one. A change above 50% is marked "Over 50%". After Reject or Cancel the synced price can still be chosen without another sync.
+- A price an admin entered is marked "(your price)". A sync never replaces, flags or compares it. The synced price is only shown in the confirmation after **Use synced price**.
 - When the list does not have the model, or has no usable price for it (0, incomplete or conflicting), the line says so. **Keep using** warns first, keeps the price and reminds again after 30 days. **Change model or price** opens the provider's window. A model without any price stays blocked.
 - Needs attention lists new prices waiting for review, models missing from the list, and a last sync older than 30 days. It only looks at the models in use.
-- Every sync, approval, rejection and "Keep using" is in the admin activity. API: `GET /dashboard/api/prices`, and `POST` to `/prices/sync`, `/prices/{id}/approve`, `/prices/{id}/reject` and `/prices/{id}/keep`.
+- Every sync, approval, rejection, cancellation and "Keep using" is in the admin activity. API: `GET /dashboard/api/prices`, and `POST` to `/prices/sync`, `/prices/{id}/approve`, `/prices/{id}/reject`, `/prices/{id}/cancel` and `/prices/{id}/keep`.
 
 ## Security
 - **Filter status:** on, or a red warning when `YANTGUARD_FILTER=false` switches it off for the whole server. The Overview shows the same warning.

@@ -3,6 +3,7 @@ import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta, timezone
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -316,17 +317,32 @@ def test_a_price_that_changed_after_the_list_was_opened_is_not_approved():
     assert everything() == before
 
 
-def test_decided_replaced_and_unknown_items_cannot_be_decided():
+def test_replaced_and_unknown_items_cannot_be_decided():
     replaced, item = waiting(), waiting()
     staging.approve(item.id, "boss", live_version_id=None)
     live = versions.get_price("gemini", "test-model")["id"]
     before = everything()
-    for item_id in (replaced.id, item.id, 9999, None):
-        with pytest.raises(GovernanceError, match="no longer waiting"):
-            staging.approve(item_id, "boss", live_version_id=live)
+    for item_id in (replaced.id, 9999, None):
+        for decide in (staging.approve, staging.cancel):
+            with pytest.raises(GovernanceError, match="no longer waiting"):
+                decide(item_id, "boss", live_version_id=live)
         with pytest.raises(GovernanceError, match="no longer waiting"):
             staging.reject(item_id, "boss")
+    with pytest.raises(GovernanceError, match="already in use"):
+        staging.approve(item.id, "boss", live_version_id=live)
+    with pytest.raises(GovernanceError, match="no new price to reject"):
+        staging.reject(item.id, "boss")
     assert everything() == before
+
+
+def test_a_rejected_price_can_still_be_used_without_another_sync():
+    old = live_price("test-model")
+    item = waiting()
+    staging.reject(item.id, "boss")
+    with pytest.raises(GovernanceError, match="no new price to reject"):
+        staging.reject(item.id, "boss")
+    assert staging.approve(item.id, "boss", live_version_id=old["id"])["input_price"] == 3
+    assert review()["test-model"].state == staging.APPROVED
 
 
 def test_a_model_no_longer_in_use_cannot_be_approved():
@@ -336,16 +352,120 @@ def test_a_model_no_longer_in_use_cannot_be_approved():
         staging.approve(item.id, "boss", live_version_id=None)
 
 
-def test_there_must_be_a_new_price_to_approve():
+def test_a_built_in_price_with_the_same_rates_can_become_the_synced_price():
     live = live_price("test-model")
     same = waiting(1, 2)
-    with pytest.raises(GovernanceError, match="already in use"):
-        staging.approve(same.id, "boss", live_version_id=live["id"])
+    assert same.state == staging.UNCHANGED
+    assert staging.approve(same.id, "boss", live_version_id=live["id"])["source"] == "reference"
+
+
+def test_there_must_be_a_usable_price_to_approve():
+    live = live_price("test-model")
     gone = waiting(0, 0)
     with pytest.raises(GovernanceError, match="no usable price"):
         staging.approve(gone.id, "boss", live_version_id=live["id"])
     with pytest.raises(GovernanceError, match="no new price to reject"):
         staging.reject(gone.id, "boss")
+
+
+# ---------------------------------------------------------------- cancel a synced price
+def use_synced(pair=(3, 4)):
+    """Sync, use the synced price for test-model and return its review item."""
+    item = waiting(*pair)
+    staging.approve(item.id, "boss", live_version_id=item.live["id"] if item.live else None, replace_admin_price=True)
+    return review()["test-model"]
+
+
+@pytest.mark.parametrize("source, state", [
+    ("fallback", staging.REJECTED), ("manual", staging.ADMIN_PRICE), ("migration", staging.ADMIN_PRICE),
+    ("prices_json", staging.ADMIN_PRICE)])
+def test_cancelling_brings_back_the_price_before_it(source, state):
+    live_price("test-model", "8", "9.5", source=source)
+    item = use_synced()
+    assert (item.before["input_price"], item.before["output_price"], item.before["source"]) == ("8", "9.5", source)
+    back = staging.cancel(item.id, " boss ", live_version_id=item.live["id"])
+    live = versions.get_price("gemini", "test-model")
+    assert back["id"] == live["id"]
+    assert (live["input_price"], live["output_price"], live["source"], live["created_by"]) == (8, Decimal("9.5"), source, "boss")
+    assert [v["source"] for v in reversed(versions.list_versions("gemini", "test-model"))] == [source, "reference", source]
+    assert actions()[-1] == ("boss", "cancelled synced price", f"gemini/test-model: 3/4 (reference) -> 8/9.5 ({source})")
+    again = review()["test-model"]
+    assert (again.state, again.before) == (state, None)
+    staging.approve(again.id, "boss", live_version_id=live["id"], replace_admin_price=True)   # no new sync is needed
+    assert versions.get_price("gemini", "test-model")["source"] == "reference"
+
+
+def test_cancelling_without_an_earlier_price_leaves_the_model_without_one():
+    item = use_synced()
+    assert item.before is None
+    assert staging.cancel(item.id, "boss", live_version_id=item.live["id"]) is None
+    assert not pricing.has_price("gemini", "test-model")
+    assert actions()[-1][1:] == ("cancelled synced price", "gemini/test-model: 3/4 (reference) -> no price")
+    assert review()["test-model"].state == staging.REJECTED
+    staging.approve(item.id, "boss", live_version_id=None)
+    assert pricing.has_price("gemini", "test-model")
+
+
+def test_cancelling_skips_older_synced_prices_and_takes_the_latest_other_one():
+    live_price("test-model")
+    live_price("test-model", "8", "9", source="manual")
+    use_synced((3, 4))
+    item = use_synced((5, 6))
+    staging.cancel(item.id, "boss", live_version_id=item.live["id"])
+    assert versions.get_price("gemini", "test-model")["input_price"] == 8
+
+
+def test_cancelling_never_uses_the_price_of_another_model_or_account():
+    live_price("test-other", "8", "9")
+    providers.add_provider("gemini", model="test-model", api_key="fake-key-2", price_in="7", price_out="7")
+
+    def first():
+        return next(i for i in staging.latest_review().items if (i.provider_id, i.model_name) == ("gemini", "test-model"))
+
+    for pair in ((3, 4), (5, 6)):
+        waiting(*pair)
+        staging.approve(first().id, "boss", live_version_id=first().live["id"] if first().live else None)
+    assert first().live["version"] == 2 and first().before is None
+
+
+def test_cancelling_keeps_old_costs():
+    live_price("test-model")
+    item = use_synced()
+    log_request(provider="gemini", model="test-model", status_code=200, success=True, cost_usd=Decimal("11"),
+                price_version_id=item.live["id"])
+    staging.cancel(item.id, "boss", live_version_id=item.live["id"])
+    with get_conn() as conn:
+        row = conn.execute("SELECT cost_usd, price_version_id FROM requests").fetchone()
+    assert (float(row["cost_usd"]), row["price_version_id"]) == (11, item.live["id"])
+
+
+def test_only_the_synced_price_that_was_shown_can_be_cancelled():
+    old = live_price("test-model")
+    item = waiting()
+    with pytest.raises(GovernanceError, match="does not use a synced price"):
+        staging.cancel(item.id, "boss", live_version_id=old["id"])
+    item = use_synced()
+    before = everything()
+    for seen in (old["id"], None):
+        with pytest.raises(GovernanceError, match="changed since you opened"):
+            staging.cancel(item.id, "boss", live_version_id=seen)
+    assert everything() == before
+    staging.cancel(item.id, "boss", live_version_id=item.live["id"])
+    with pytest.raises(GovernanceError, match="changed since you opened"):
+        staging.cancel(item.id, "boss", live_version_id=item.live["id"])   # a second click changes nothing
+
+
+@pytest.mark.parametrize("earlier", [True, False])
+def test_a_cancellation_that_cannot_be_logged_is_undone(earlier):
+    if earlier:
+        live_price("test-model")
+    item = use_synced()
+    with get_conn() as conn:
+        conn.execute("CREATE TRIGGER no_log BEFORE INSERT ON admin_log BEGIN SELECT RAISE(ABORT, 'log is broken'); END")
+    before = everything()
+    with pytest.raises(sqlite3.IntegrityError, match="log is broken"):
+        staging.cancel(item.id, "boss", live_version_id=item.live["id"])
+    assert everything() == before
 
 
 def test_two_administrators_at_once_make_one_decision():
@@ -382,6 +502,8 @@ def test_a_decision_needs_a_name(name):
         staging.approve(item.id, name, live_version_id=None)
     with pytest.raises(GovernanceError, match="name of the administrator"):
         staging.reject(item.id, name)
+    with pytest.raises(GovernanceError, match="name of the administrator"):
+        staging.cancel(item.id, name, live_version_id=None)
 
 
 # ---------------------------------------------------------------- keep using, and reminders

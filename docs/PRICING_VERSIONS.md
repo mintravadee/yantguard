@@ -95,11 +95,15 @@ Otherwise the model remains unpriced.
 rates of the models in use in `pricing_syncs` and `pricing_sync_items`. It never
 changes a live price. `latest_review` compares the newest sync with the prices in
 use at that moment. `approve` adds one version with source `reference`, `reject`
-keeps the live price, and `keep_using` records in `pricing_kept` that an
+keeps the live price, `cancel` adds a version with the rates and source of the last
+price that did not come from a sync (or ends the price when there was none), and
+`keep_using` records in `pricing_kept` that an
 administrator keeps the price of a model the file has no usable price for.
 
 - The decision, the price version and the `admin_log` entry are saved together.
-- `approve` needs the version the page showed and refuses when it has changed.
+- `approve` and `cancel` need the version the page showed and refuse when it has
+  changed.
+- A decision can be changed until the next sync.
 - Sources `manual`, `migration` and `prices_json` are the administrator's own
   prices. Replacing one needs `replace_admin_price=True`.
 - A price of 0, an incomplete price or two conflicting prices are not imported.

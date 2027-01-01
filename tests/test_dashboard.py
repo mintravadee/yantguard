@@ -326,7 +326,7 @@ def admin_actions(client):
 def test_price_pages_need_a_signed_in_admin(client):
     stranger = TestClient(app, client=("127.0.0.1", 50001))
     assert stranger.get(PRICES).status_code == 401
-    for path in ("sync", "1/approve", "1/reject", "1/keep"):
+    for path in ("sync", "1/approve", "1/reject", "1/cancel", "1/keep"):
         assert stranger.post(f"{PRICES}/{path}", json={"live_version_id": None}).status_code == 401
         assert client.post(f"{PRICES}/{path}", json={"live_version_id": None},
                            headers={"origin": "https://evil.example"}).status_code == 403
@@ -392,6 +392,24 @@ def test_an_own_price_is_replaced_only_with_a_second_confirmation(client, price_
     assert versions.get_price("gemini", "test-model")["source"] == "reference"
 
 
+def test_cancel_goes_back_to_the_own_price(client, price_file):
+    providers.save_provider("gemini", model="test-model", price_in="3", price_out="3")
+    price_file("test-model", 1, 2)
+    client.post(f"{PRICES}/sync")
+    item = synced(client)
+    assert item["before"] is None
+    url = f"{PRICES}/{item['id']}"
+    client.post(f"{url}/approve", json={"live_version_id": item["live"]["version_id"], "replace_admin_price": True})
+    item = synced(client)
+    assert item["live"]["source"] == "reference" and item["before"] == {"source": "manual", "in": "3", "out": "3"}
+    assert client.post(f"{url}/cancel", json={}).status_code == 422   # the page must say which price it showed
+    assert client.post(f"{url}/cancel", json={"live_version_id": None}).status_code == 400
+    assert client.post(f"{url}/cancel", json={"live_version_id": item["live"]["version_id"]}).status_code == 200
+    price = versions.get_price("gemini", "test-model")
+    assert (price["input_price"], price["source"], price["created_by"]) == (3, "manual", "boss")
+    assert synced(client)["state"] == "admin_price" and admin_actions(client).count("cancelled synced price") == 1
+
+
 def test_a_failed_sync_says_why_and_keeps_the_last_list(client, price_file, monkeypatch):
     price_file("test-model", 3, 4)
     client.post(f"{PRICES}/sync")
@@ -440,18 +458,28 @@ def test_see_other_models_opens_the_litellm_site_in_a_new_tab(client):
     assert 'target: "_blank"' in link and 'rel: "noopener noreferrer"' in link and '"See other models"' in link
 
 
-def test_a_new_price_can_be_approved_or_rejected_on_screen(client):
+def test_a_synced_price_can_be_used_rejected_or_cancelled_on_screen(client):
     js = client.get("/dashboard/static/dashboard.js").text
-    controls = script_part(js, "function newPrice(", "\n}\n")
-    assert "live_version_id: item.live ? item.live.version_id : null" in controls   # the price that was on screen
-    assert 'button("Approve", approve, "add")' in controls and 'button("Reject"' in controls
-    assert '" now uses "' in controls and "checkbox" not in controls
+    controls = script_part(js, "function priceButtons(", "\n}\n")
+    assert "shown = item.live ? item.live.version_id : null" in controls   # the price that was on screen
+    assert controls.count("live_version_id: shown") == 2 and "replace_admin_price: own" in controls
+    assert 'if (!synced || waiting || item.state === "rejected") buttons.push(button("Use synced price"' in controls
+    assert 'if (waiting) buttons.push(button("Reject"' in controls
+    assert 'else if (synced) buttons.push(button("Cancel synced price"' in controls
+    assert "if (!waiting && !await sure(" in controls and "Stop using your own price" in controls
+    assert 'if (await sure("Stop using the synced price' in controls and "sourceNote(back)" in controls
+    assert "its requests will be blocked" in controls and "checkbox" not in controls
     assert 'item.live ? " keeps its price." : " still has no price, so its requests are blocked."' in controls
-    own = script_part(controls, "if (own) return", "})];")
-    assert "await sure(" in own and "Stop using your own price" in own and "await approve()" in own
-    assert "replace_admin_price: own" in controls
-    row = script_part(js, "function priceRow(", "\n}\n")
-    assert '["waiting", "admin_price"].includes(item.state) && priceDiffers(item)' in row   # the same price needs no buttons
+    assert "if (item && item.changes.input) row.append(...priceButtons(" in script_part(js, "function priceRow(", "\n}\n")
+
+
+def test_an_own_price_is_shown_without_the_synced_one(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    controls = script_part(js, "function priceButtons(", "\n}\n")
+    compared = script_part(controls, "if (waiting) {", "\n  }\n")
+    assert '"New " + rates(next)' in compared and "flagged" in compared
+    assert controls.count("flagged") == compared.count("flagged")   # only a price waiting for review is compared
+    assert 'waiting = item.state === "waiting"' in controls and '"Sync "' not in js
 
 
 def test_own_price_sources_match_the_server(client):
@@ -475,7 +503,6 @@ def test_needs_attention_never_questions_an_own_price(client):
     todo = script_part(js, "function priceTodo(", "\n}\n")
     assert '"waiting"' in todo and "isMissing" in todo and "priceData.stale" in todo and "syncedItems()" in todo
     assert "admin_price" not in todo
-    assert "!own && (item.changes.input.flagged || item.changes.output.flagged)" in js
     assert "rows.push(...prices)" in script_part(js, "function renderTodo(", "\n}\n")
 
 
