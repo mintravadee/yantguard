@@ -9,6 +9,7 @@ from decimal import Decimal
 
 from app.governance import providers
 from app.governance.db import get_conn, init_db
+from app.governance.pricing_defaults import PRICES
 from app.governance.pricing_litellm import fetch_reference_prices, sync_targets
 from app.governance.pricing_sync import DEFAULT_THRESHOLD_PERCENT, TOKEN_TYPES, PriceComparison, compare_prices
 from app.governance.pricing_versions import find_price, identity, insert_version, now, timestamp
@@ -113,13 +114,33 @@ def _state(row, live, comparisons):
     return REJECTED if row["status"] == REJECTED else WAITING
 
 
+def _built_in(provider_id, model_name):
+    """The built-in price, with the same rule as clearing a price in providers.save_provider, or None."""
+    pair = PRICES.get(model_name) if provider_id == ("gemini" if model_name.startswith("gemini-") else "groq") else None
+    return {"input_price": str(pair[0]), "output_price": str(pair[1]), "source": "fallback"} if pair else None
+
+
 def _before_synced(conn, live):
-    """The last price that did not come from a sync, or None. Going back from a synced price uses this one."""
+    """The price to go back to when the synced price in use is cancelled, or None.
+
+    Older synced prices are skipped. A price an administrator removed does not come back: the built-in
+    price is used, or no price. The times alone cannot show a removal, because a synced price that came
+    back by itself can start at the moment the removed price ended. Only a chosen one has a decision.
+    """
     if live is None or live["source"] != "reference":
         return None
-    return conn.execute("""SELECT * FROM model_pricing_versions WHERE provider_id=? AND model_name=? AND version<?
-                           AND source<>'reference' ORDER BY version DESC LIMIT 1""",
-                        (live["provider_id"], live["model_name"], live["version"])).fetchone()
+    later = None
+    for price in conn.execute(
+            """SELECT v.*, EXISTS (SELECT 1 FROM pricing_sync_items i WHERE i.provider_id=v.provider_id
+                      AND i.model_name=v.model_name AND i.decided_at=v.effective_from) AS chosen
+               FROM model_pricing_versions v WHERE v.provider_id=? AND v.model_name=? AND v.version<=?
+               ORDER BY v.version DESC""", (live["provider_id"], live["model_name"], live["version"])).fetchall():
+        if later is not None and not (later["chosen"] and price["effective_to"] == later["effective_from"]):
+            break
+        if price["source"] != "reference":
+            return price
+        later = price
+    return _built_in(live["provider_id"], live["model_name"])
 
 
 def latest_review(*, threshold_percent=DEFAULT_THRESHOLD_PERCENT) -> Review | None:
@@ -228,8 +249,8 @@ def reject(item_id, admin_name) -> None:
 def cancel(item_id, admin_name, *, live_version_id) -> dict | None:
     """Stop using the synced price and go back to the price before it. Returns that price, or None.
 
-    Without an earlier price the model has no price, so its requests are blocked. The synced price can
-    be chosen again without a new sync.
+    A price that was removed does not come back. Without an earlier or built-in price the model has no
+    price, so its requests are blocked. The synced price can be chosen again without a new sync.
     """
     admin_name, targets = _admin(admin_name), sync_targets()
     with get_conn() as conn:

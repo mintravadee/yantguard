@@ -573,24 +573,93 @@ def test_removing_an_own_price_brings_back_the_approved_price():
     assert price["change_reason"] == approved["change_reason"] and price["id"] != approved["id"]
 
 
-@pytest.mark.parametrize("built_in", [True, False])
-def test_removing_an_own_price_never_brings_back_a_cancelled_price(monkeypatch, built_in):
-    def own_price(*rates):
-        providers.save_provider("gemini", model="gemini-test", **dict(zip(("price_in", "price_out"), rates, strict=False)))
+def own_price(*rates):
+    """Enter an own price for gemini-test, a name that can have a built-in price. Without rates: remove it."""
+    providers.save_provider("gemini", model="gemini-test", **dict(zip(("price_in", "price_out"), rates, strict=False)))
 
-    def item():
-        return next(i for i in staging.latest_review().items if i.model_name == "gemini-test")
 
-    def use():
-        live = item().live
-        staging.approve(item().id, "boss", live_version_id=live["id"] if live else None, replace_admin_price=True)
+def item():
+    return next(i for i in staging.latest_review().items if i.model_name == "gemini-test")
 
-    if built_in:
+
+def use():
+    live = item().live
+    staging.approve(item().id, "boss", live_version_id=live["id"] if live else None, replace_admin_price=True)
+
+
+def sync_and_use(*rates):
+    staging.run_sync("boss", transport=serve(price_file(gemini_test=rates)))
+    use()
+
+
+@pytest.fixture(params=[True, False], ids=["built-in", "no built-in"])
+def built_in(request, monkeypatch):
+    if request.param:
         monkeypatch.setitem(pricing.PRICES, "gemini-test", (Decimal("1"), Decimal("2")))
+    return request.param
+
+
+def cancel_goes_to_built_in_or_nothing(built_in):
+    """Cancel the synced price. The page must announce the same price that is used afterwards."""
+    shown = item().before
+    assert (shown and (shown["source"], Decimal(shown["input_price"]))) == (("fallback", 1) if built_in else None)
+    staging.cancel(item().id, "boss", live_version_id=item().live["id"])
+    assert pricing.has_price("gemini", "gemini-test") is built_in
+    if built_in:
+        price = versions.get_price("gemini", "gemini-test")
+        assert (price["source"], price["input_price"], price["output_price"]) == ("fallback", 1, 2)
+
+
+def test_cancelling_does_not_bring_back_a_price_that_was_removed_before(built_in):
+    own_price("8", "9")
+    own_price()
+    sync_and_use(3, 4)
+    cancel_goes_to_built_in_or_nothing(built_in)
+    own_price("7", "7")                                # the administrator can set a new price
+    assert versions.get_price("gemini", "gemini-test")["input_price"] == 7
+
+
+@pytest.mark.parametrize("same_time", [True, False], ids=["same time", "later"])
+def test_cancelling_a_synced_price_that_came_back_does_not_bring_back_the_removed_price(monkeypatch, built_in, same_time):
+    """The clock on Windows can give the end of the removed price and the start of the next one the same time."""
+    own_price("8", "9")
+    sync_and_use(3, 4)
+    own_price("8", "9")
+    with monkeypatch.context() as clock:
+        if same_time:
+            instant = versions.now()
+            clock.setattr(versions, "now", lambda: instant)
+        own_price()
+    back, removed = versions.list_versions("gemini", "gemini-test")[:2]
+    assert (back["source"], removed["source"]) == ("reference", "manual")
+    assert (back["effective_from"] == removed["effective_to"]) is same_time
+    cancel_goes_to_built_in_or_nothing(built_in)
+
+
+def test_cancelling_a_newer_synced_price_does_not_bring_back_the_removed_price(built_in):
+    own_price("8", "9")
+    sync_and_use(3, 4)
+    own_price("8", "9")
+    own_price()
+    sync_and_use(5, 6)
+    cancel_goes_to_built_in_or_nothing(built_in)
+
+
+def test_cancelling_brings_back_an_own_price_that_was_not_removed(built_in):
+    own_price("7", "7")
+    own_price()
+    own_price("8", "9")
+    for rates in ((3, 4), (5, 6)):
+        sync_and_use(*rates)
+    staging.cancel(item().id, "boss", live_version_id=item().live["id"])
+    price = versions.get_price("gemini", "gemini-test")
+    assert (price["source"], price["input_price"], price["output_price"]) == ("manual", 8, 9)
+
+
+def test_removing_an_own_price_never_brings_back_a_cancelled_price(built_in):
     own_price("8", "9")
     for rates in ((5, 6), (3, 4)):                     # an older synced price must not come back either
-        staging.run_sync("boss", transport=serve(price_file(gemini_test=rates)))
-        use()
+        sync_and_use(*rates)
     staging.cancel(item().id, "boss", live_version_id=item().live["id"])
     assert versions.get_price("gemini", "gemini-test")["input_price"] == 8
     own_price()
