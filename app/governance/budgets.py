@@ -1,9 +1,9 @@
 """Step 6: monthly budget per department.
 
-Spend = sum of cost_usd (Step 5) of this calendar month (UTC) for all users of
-the department. At 80% the state is "warning"; at 100% the gateway refuses new
-requests with HTTP 429 before anything is sent to a provider.
-Requests whose model has no known price (cost None) cannot be counted.
+Spend = sum of cost_usd (Step 5) of this calendar month (UTC) for requests
+recorded under the department. At 80% the state is "warning"; at 100% the
+gateway refuses new requests with HTTP 429 before anything is sent to a
+provider. Requests whose model has no known price (cost None) cannot be counted.
 
 Amounts are added and compared using the stored 12-place costs.
 """
@@ -69,8 +69,7 @@ def budget_status(department: str) -> dict:
         row = conn.execute(
             """SELECT d.name AS name, b.monthly_limit_usd AS lim,
                       (SELECT COALESCE(cost_sum(r.cost_usd), 0) FROM requests r
-                         JOIN users u ON u.name = r.user_name
-                        WHERE u.department_id = d.id
+                        WHERE r.department = d.name
                           AND substr(r.created_at, 1, 7) = strftime('%Y-%m', 'now')) AS spent
                FROM departments d
                LEFT JOIN department_budgets b ON b.department_id = d.id
