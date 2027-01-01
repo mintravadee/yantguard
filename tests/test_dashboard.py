@@ -346,13 +346,10 @@ def test_sync_review_and_approve_a_price(client, price_file):
         "output": {"current": "4", "new": "4", "status": "unchanged", "flagged": False, "percent": "+0.0"}}
 
     answer = {"live_version_id": item["live"]["version_id"]}
-    refused = client.post(f"{PRICES}/{item['id']}/approve", json=answer)
-    assert refused.status_code == 400 and "price page" in refused.json()["detail"]   # the tick is checked here too
-    assert versions.get_price("gemini", "test-model")["input_price"] == Decimal("0.75")
-    assert client.post(f"{PRICES}/{item['id']}/approve", json={**answer, "checked": True}).status_code == 200
+    assert client.post(f"{PRICES}/{item['id']}/approve", json=answer).status_code == 200
     assert versions.get_price("gemini", "test-model")["input_price"] == Decimal("1.5")
     assert versions.get_price("gemini", "test-model")["created_by"] == "boss"
-    assert client.post(f"{PRICES}/{item['id']}/approve", json={**answer, "checked": True}).status_code == 400
+    assert client.post(f"{PRICES}/{item['id']}/approve", json=answer).status_code == 400
     assert admin_actions(client).count("approved synced price") == 1   # one change, one log entry
 
 
@@ -361,9 +358,9 @@ def test_the_page_must_say_which_price_it_showed(client, price_file):
     client.post(f"{PRICES}/sync")
     item = synced(client)
     assert item["live"] is None and item["changes"]["input"]["percent"] is None
-    assert client.post(f"{PRICES}/{item['id']}/approve", json={"checked": True}).status_code == 422
+    assert client.post(f"{PRICES}/{item['id']}/approve", json={}).status_code == 422
     versions.create_version("gemini", "test-model", "9", "9", effective_from=versions.now(), source="fallback")
-    late = client.post(f"{PRICES}/{item['id']}/approve", json={"checked": True, "live_version_id": None})
+    late = client.post(f"{PRICES}/{item['id']}/approve", json={"live_version_id": None})
     assert late.status_code == 400 and "changed since" in late.json()["detail"]
 
 
@@ -388,7 +385,7 @@ def test_an_own_price_is_replaced_only_with_a_second_confirmation(client, price_
     client.post(f"{PRICES}/sync")
     item = synced(client)
     assert item["state"] == "admin_price"
-    answer = {"live_version_id": item["live"]["version_id"], "checked": True}
+    answer = {"live_version_id": item["live"]["version_id"]}
     assert client.post(f"{PRICES}/{item['id']}/approve", json=answer).status_code == 400
     assert versions.get_price("gemini", "test-model")["source"] == "manual"
     assert client.post(f"{PRICES}/{item['id']}/approve", json={**answer, "replace_admin_price": True}).status_code == 200
@@ -424,21 +421,47 @@ def test_model_prices_are_on_the_providers_page_and_load_with_it(client):
     assert "prices.ok ?" in loading   # a problem with the prices must not empty the other lists
 
 
-def test_a_price_is_approved_on_screen_only_after_the_tick(client):
+def test_model_prices_list_only_the_model_each_provider_uses(client):
     js = client.get("/dashboard/static/dashboard.js").text
-    controls = script_part(js, "function approveControls(", "\n}\n")
-    assert controls.count("ok.disabled = !tick.checked") == 2   # when it is drawn and when the tick changes
-    assert "checked: tick.checked" in controls
-    assert "I checked this with the provider's price page" in controls
+    page = script_part(js, "function renderPrices(", "\n}\n")
+    assert "providerData.map(priceRow)" in page   # one line for each provider, also before the first sync
+    assert "priceData.items.filter((i) => i.in_use)" in script_part(js, "const syncedItems", ";\n")
+    assert js.count("priceData.items") == 1       # nothing on the page reads the models that are not in use
+    row = script_part(js, "function priceRow(", "\n}\n")
+    assert "priceText(p)" in row and '" (your price)"' in row and "i.provider === p.name" in row
+    for grouped in ("Waiting for review", "No change", "Your own prices", "price-group"):
+        assert grouped not in js
+
+
+def test_see_other_models_opens_the_litellm_site_in_a_new_tab(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    assert 'OTHER_MODELS = "https://models.litellm.ai/"' in js
+    link = script_part(js, "href: OTHER_MODELS", ")")
+    assert 'target: "_blank"' in link and 'rel: "noopener noreferrer"' in link and '"See other models"' in link
+
+
+def test_a_new_price_can_be_approved_or_rejected_on_screen(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    controls = script_part(js, "function newPrice(", "\n}\n")
     assert "live_version_id: item.live ? item.live.version_id : null" in controls   # the price that was on screen
-    assert "replace_admin_price: !!confirmText" in controls and "await sure(confirmText" in controls
-    assert 'approveControls(item, "Approve")' in script_part(js, "const waitingRow", ";\n")   # never replaces an own price
-    assert "Stop using your own price" in script_part(js, "function ownRow(", "\n}\n")
+    assert 'button("Approve", approve, "add")' in controls and 'button("Reject"' in controls
+    assert '" now uses "' in controls and "checkbox" not in controls
+    assert 'item.live ? " keeps its price." : " still has no price, so its requests are blocked."' in controls
+    own = script_part(controls, "if (own) return", "})];")
+    assert "await sure(" in own and "Stop using your own price" in own and "await approve()" in own
+    assert "replace_admin_price: own" in controls
+    row = script_part(js, "function priceRow(", "\n}\n")
+    assert '["waiting", "admin_price"].includes(item.state) && priceDiffers(item)' in row   # the same price needs no buttons
+
+
+def test_own_price_sources_match_the_server(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    assert set(re.findall(r'"(\w+)"', script_part(js, "OWN_PRICE = [", "]"))) == pricing_staging.ADMIN_SOURCES
 
 
 def test_a_model_missing_from_the_price_list_offers_two_choices(client):
     js = client.get("/dashboard/static/dashboard.js").text
-    row = script_part(js, "function missingRow(", "\n}\n")
+    row = script_part(js, "function missingPrice(", "\n}\n")
     assert '"Change model or price"' in row and 'openProviderEdit(p, "model")' in row
     assert '"Keep using"' in row and "await sure(" in row and "reminded in 30 days" in row
     assert row.index("if (!item.live) return") < row.index('"Keep using"')   # without a price there is nothing to keep
@@ -447,21 +470,12 @@ def test_a_model_missing_from_the_price_list_offers_two_choices(client):
         assert f"  {reason}: " in skipped
 
 
-def test_every_price_state_has_a_place_on_the_page(client):
-    js = client.get("/dashboard/static/dashboard.js").text
-    page = script_part(js, "function renderPrices(", "\n}\n")
-    for state in (pricing_staging.WAITING, pricing_staging.UNCHANGED, pricing_staging.ADMIN_PRICE,
-                  pricing_staging.NO_PRICE, pricing_staging.APPROVED, pricing_staging.REJECTED):
-        assert f'of("{state}")' in page, state
-
-
 def test_needs_attention_never_questions_an_own_price(client):
     js = client.get("/dashboard/static/dashboard.js").text
     todo = script_part(js, "function priceTodo(", "\n}\n")
-    assert '"waiting"' in todo and "isMissing" in todo and "priceData.stale" in todo
-    assert "admin_price" not in todo and "ownRow" not in todo
-    assert "change.flagged && !own" in script_part(js, "function priceLine(", "\n}\n")
-    assert 'item.state === "admin_price"' in script_part(js, "function priceRow(", "\n}\n")
+    assert '"waiting"' in todo and "isMissing" in todo and "priceData.stale" in todo and "syncedItems()" in todo
+    assert "admin_price" not in todo
+    assert "!own && (item.changes.input.flagged || item.changes.output.flagged)" in js
     assert "rows.push(...prices)" in script_part(js, "function renderTodo(", "\n}\n")
 
 

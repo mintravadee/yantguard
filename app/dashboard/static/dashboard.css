@@ -255,10 +255,6 @@ form .tick { margin: 14px 0 0; }
 textarea { resize: vertical; }
 .to-end { margin-left: auto; }
 .card-head h2 { margin: 0; }
-.price-group button:disabled { opacity: .45; cursor: not-allowed; filter: none; }
-.price-group > h3 { margin: 14px 0 0; font-size: 14px; }
-.price-group > summary { cursor: pointer; padding: 10px 0; color: var(--text-2); font-size: 13px; }
-.price-group + .price-group { border-top: 1px solid var(--line); }
 .price-line { display: block; color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; }
 dialog.wide { width: 520px; }
 #rule-ready-box { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--text-2); }

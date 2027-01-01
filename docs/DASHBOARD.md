@@ -37,11 +37,12 @@ One line per request, newest first and grouped by day: time, user, result, cost.
 - A line opens for Test again, Change key, Model and price, Remove, and who can use it. Saving a model without a price asks first, because its requests are blocked.
 
 ### Model prices
+- One line for each provider: the model it uses and the price in use per 1M tokens. **See other models** opens LiteLLM's public model list in a new tab.
 - **Sync prices** downloads LiteLLM's public price list and compares it with the prices in use. The list is not official, and nothing changes until an admin approves a price.
-- **Waiting for review:** old and new price per 1M tokens, one model at a time. Changes above 50% are marked "Over 50%". **Approve** works only after the tick "I checked this with the provider's price page". **Reject** keeps the old price.
-- **No price in the latest sync:** the model of a provider that the list does not have, or has without a usable price (0, incomplete or conflicting). **Keep using** warns first, keeps the price and reminds again after 30 days. **Change model or price** opens the provider's window. A model without any price stays blocked.
-- **Your own prices:** prices an admin entered are never replaced or flagged by a sync. **Use synced price** switches one model after the tick and a second confirmation.
-- Needs attention lists prices waiting for review, models missing from the list, and a last sync older than 30 days.
+- When the list has another price, the line also shows it. A change above 50% is marked "Over 50%". **Approve** starts using the new price and **Reject** keeps the old one.
+- A price an admin entered is marked "(your price)". A sync never replaces or flags it. **Use synced price** switches after a confirmation.
+- When the list does not have the model, or has no usable price for it (0, incomplete or conflicting), the line says so. **Keep using** warns first, keeps the price and reminds again after 30 days. **Change model or price** opens the provider's window. A model without any price stays blocked.
+- Needs attention lists new prices waiting for review, models missing from the list, and a last sync older than 30 days. It only looks at the models in use.
 - Every sync, approval, rejection and "Keep using" is in the admin activity. API: `GET /dashboard/api/prices`, and `POST` to `/prices/sync`, `/prices/{id}/approve`, `/prices/{id}/reject` and `/prices/{id}/keep`.
 
 ## Security

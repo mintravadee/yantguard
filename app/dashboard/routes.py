@@ -269,7 +269,6 @@ class ProviderIn(BaseModel):
 
 class PriceApprovalIn(BaseModel):
     live_version_id: int | None         # the price the page showed; None = the model had no price
-    checked: bool = False               # compared with the provider's own price page
     replace_admin_price: bool = False   # the admin also confirmed giving up their own price
 
 
@@ -549,8 +548,6 @@ def sync_prices(admin: dict = Depends(current_admin)):
 
 @protected.post("/prices/{item_id}/approve")
 def approve_price(item_id: int, body: PriceApprovalIn, admin: dict = Depends(current_admin)):
-    if not body.checked:
-        raise HTTPException(400, "Compare the price with the provider's own price page first.")
     return _decide_price(lambda: pricing_staging.approve(
         item_id, admin["username"], live_version_id=body.live_version_id, replace_admin_price=body.replace_admin_price))
 
