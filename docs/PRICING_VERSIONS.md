@@ -20,9 +20,11 @@ schedule before changing the current price. SQLite triggers enforce interval
 exclusion, protect old price values, and prohibit deleting history. Serialized
 write transactions allocate version numbers and prevent concurrent overlap.
 
-The cost adapter retains legacy model-prefix matching and its optional-provider
-Python interface. Gateway requests always pass their actual provider identifier.
-Budgets and analytics continue reading the costs stored on requests.
+Price lookup requires an exact provider and model match after trimming whitespace
+and normalizing case. A model with a suffix needs its own price. The gateway
+blocks unpriced models with HTTP 403 before contacting the provider and records
+the cost and price version as unknown. Legacy Python callers can still omit the
+provider. Budgets and analytics continue reading the costs stored on requests.
 
 ## Migration and rollback
 
@@ -83,7 +85,8 @@ USD is enforced because current cost and budget callers use USD. The dashboard
 continues accepting numeric rates and presents numeric values. Service callers
 can pass decimal strings or `Decimal` for full precision. Clearing dashboard
 prices closes the current manual rate, preserving history. Native providers
-resume an applicable built-in fallback.
+resume a built-in fallback only when it belongs to that provider and matches
+the full model name. Otherwise the model remains unpriced.
 
 ## Follow-up issues
 

@@ -38,8 +38,13 @@ def test_calculate_cost_known_model():
 
 
 def test_prefix_match_and_unknown_model():
-    assert pricing.calculate_cost("gemini-3.8-flash-001", 1_000_000, 0) == 0.75
-    # the longer name wins: flash-lite is not priced as flash
+    assert pricing.calculate_cost("gemini-3.8-flash-001", 1_000_000, 0) is None
+    pricing_versions.create_version("local", "test-model", "1", "2", effective_from=pricing_versions.now())
+    assert pricing.calculate_cost("test-model-001", 1_000_000, 0, provider="local") is None
+    exact = pricing_versions.create_version("local", "test-model-001", "3", "4",
+                                            effective_from=pricing_versions.now())
+    assert pricing.quote_cost("test-model-001", 1_000_000, 0, provider="local") == (Decimal("3"), exact["id"])
+    # Each exact model retains its own rate, even when one name starts with the other.
     assert pricing.calculate_cost("gemini-3.5-flash-lite", 1_000_000, 0) == Decimal("0.30")
     assert pricing.calculate_cost("gemini-3.5-flash", 1_000_000, 0) == 1.50
     assert pricing.calculate_cost("mystery-model", 10, 10) is None
@@ -134,7 +139,7 @@ def test_unknown_price_records_no_version():
     assert pricing.quote_cost("openai/gpt-oss-20b", None, 10, provider="groq") == (None, None)
 
 
-def _local_provider_without_price(monkeypatch, tmp_path):
+def _local_provider_without_price(monkeypatch, tmp_path, model="llama3"):
     monkeypatch.setattr(pricing, "OVERRIDE_FILE", tmp_path / "prices.json")
     calls = []
 
@@ -144,7 +149,7 @@ def _local_provider_without_price(monkeypatch, tmp_path):
                 "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}
 
     monkeypatch.setattr(openai_compat, "generate", fake_generate)
-    providers.save_provider("ollama", base_url="http://localhost:11434/v1", model="llama3")
+    providers.save_provider("ollama", base_url="http://localhost:11434/v1", model=model)
     return calls
 
 
@@ -156,6 +161,17 @@ def test_model_without_price_is_blocked_before_the_provider_is_called(monkeypatc
     with closing(sqlite3.connect(db_path())) as conn:
         (row,) = conn.execute("SELECT status_code, cost_usd, price_version_id, error FROM requests").fetchall()
     assert row[:3] == (403, None, None) and "No price" in row[3]   # never logged as $0
+
+
+def test_similar_model_price_cannot_authorize_a_gateway_request(monkeypatch, tmp_path):
+    calls = _local_provider_without_price(monkeypatch, tmp_path, model="test-model-001")
+    pricing_versions.create_version("ollama", "test-model", "1", "2", effective_from=pricing_versions.now())
+    pricing_versions.create_version("other", "test-model-001", "3", "4", effective_from=pricing_versions.now())
+
+    response = client.post("/api/gateway/request", json={"provider": "ollama", "prompt": "hi"})
+    assert response.status_code == 403 and "price" in response.json()["detail"]
+    assert calls == []
+    assert _logged() == [(None, None)]
 
 
 def test_model_without_price_is_blocked_with_api_keys_on(monkeypatch, tmp_path):
