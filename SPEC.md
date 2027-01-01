@@ -47,7 +47,7 @@ Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team
 | Pre-request budget validation | Implemented | `RequestLogMiddleware` checks `budget_status` before calling the provider. It returns HTTP `429` when the budget is used up, and HTTP `503` when the check fails for a department with a budget. |
 
 > [!NOTE]
-> The requirements below describe the **target** system. Current shipped code still uses model-prefix matching, `float` / SQLite `REAL`, and 8-decimal rounding (`app/governance/pricing.py`, `app/governance/budgets.py`) for `cost_usd` until migrated.
+> The requirements below describe the **target** system. The current implementation calculates request costs using `Decimal` and stores known costs as SQLite `TEXT` with 12 decimal places. Usage reports and department budgets sum stored amounts before rounding to 4 decimal places for display.
 
 ### 3.1 Goal
 
@@ -209,3 +209,4 @@ Proposals only. Nothing here is decided until the team marks it "Decided" and up
 | 2026-12-28 | v0.2.2 draft: update PR-08 and section 4.1 #6 to propose 10 vs 12 stored decimals, preserve `price_per_1M` precision, and sum from stored values before 4-decimal display rounding; note current 8-decimal code baseline in section 3.0 | Min |
 | 2026-12-28 | v0.2.3: saved-chat rule decided by the team (section 2); updated the status of missing token usage in section 3.0 and the PR-14 risk note to match the code; no pricing requirement or decision changed | Min / Jin |
 | 2026-12-28 | v0.2.4: confirmed 12 decimal places for request costs and 4 for display (PR-08, section 4.1 #6) | Approved by Min |
+| 2027-01-01 | Updated the section 3.0 baseline to reflect request cost calculation, storage, aggregation, and display after #16. | Min / Codex |
