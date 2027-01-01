@@ -232,6 +232,32 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value TEXT NOT NULL
 );
 
+-- Reference prices waiting for an administrator's review (issue #18). Nothing in these two tables is a live price.
+CREATE TABLE IF NOT EXISTS pricing_syncs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_url    TEXT NOT NULL,
+    downloaded_at TEXT NOT NULL,
+    created_by    TEXT NOT NULL
+);
+
+-- One row per model, because one price version holds both rates. A newer sync replaces rows nobody decided on.
+CREATE TABLE IF NOT EXISTS pricing_sync_items (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    sync_id      INTEGER NOT NULL REFERENCES pricing_syncs (id),
+    provider_id  TEXT NOT NULL,
+    model_name   TEXT NOT NULL,
+    input_price  TEXT,
+    output_price TEXT,
+    skipped      TEXT,   -- why the file gave no usable price; NULL when it did
+    long_prompt  INTEGER NOT NULL DEFAULT 0,
+    status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'replaced')),
+    decided_by   TEXT,
+    decided_at   TEXT,
+    UNIQUE (sync_id, provider_id, model_name),
+    CHECK ((input_price IS NULL) = (output_price IS NULL)),
+    CHECK ((input_price IS NULL) = (skipped IS NOT NULL))
+);
+
 -- Only a SHA-256 hash of each key is stored; the key itself is shown once at creation.
 CREATE TABLE IF NOT EXISTS api_keys (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
