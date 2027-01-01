@@ -289,10 +289,10 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
                 conn.execute("UPDATE model_pricing_versions SET effective_to=? WHERE id=?", (instant, current["id"]))
                 from app.governance.pricing_defaults import PRICES
 
-                owner = "gemini" if priced_model.startswith("gemini-") else "groq"
-                matches = [key for key in PRICES if priced_model.lower().startswith(key)]
-                if name == owner and matches:
-                    pricing_versions.save_current(conn, name, priced_model, *PRICES[max(matches, key=len)],
+                model_key = priced_model.strip().lower()
+                owner = "gemini" if model_key.startswith("gemini-") else "groq"
+                if name == owner and model_key in PRICES:
+                    pricing_versions.save_current(conn, name, priced_model, *PRICES[model_key],
                                                   source="fallback")
         conn.execute(
             """INSERT INTO providers (name, label, kind, base_url, model, api_key_enc, price_in, price_out, preset,

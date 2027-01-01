@@ -14,10 +14,10 @@ A model that is not in the table gets cost None (unknown), never a made-up 0.
 import logging
 from decimal import localcontext
 
-from app.governance.db import COST_QUANTUM, get_conn, init_db
+from app.governance.db import COST_QUANTUM, init_db
 from app.governance.pricing_defaults import PRICES  # noqa: F401 (legacy import compatibility)
 from app.governance.pricing_imports import import_prices
-from app.governance.pricing_versions import PriceNotFound, get_price, now, timestamp
+from app.governance.pricing_versions import PriceNotFound, get_price
 from app.governance.users import GovernanceError
 from app.paths import data_dir
 
@@ -26,8 +26,7 @@ logger = logging.getLogger(__name__)
 
 
 def _resolve_price(provider, model, at):
-    # Keep the existing optional-provider Python API and prefix matching. Gateway
-    # calls always supply their actual provider ID. The repository lookup is exact.
+    # Only legacy Python callers omit the provider. Gateway requests supply it.
     provider = provider or ("gemini" if model.startswith("gemini-") else "groq")
     init_db()
     if OVERRIDE_FILE.exists():
@@ -35,21 +34,7 @@ def _resolve_price(provider, model, at):
             import_prices(OVERRIDE_FILE)
         except (ValueError, OSError, GovernanceError) as exc:
             logger.warning("Could not import prices.json (%s)", type(exc).__name__)
-    at = now() if at is None else at
-    try:
-        return get_price(provider, model, at=at)
-    except PriceNotFound:
-        with get_conn() as conn:
-            instant = timestamp(at)
-            rows = conn.execute(
-                """SELECT model_name FROM model_pricing_versions WHERE provider_id=?
-                   AND effective_from<=? AND (effective_to IS NULL OR effective_to>?)""",
-                (provider, instant, instant),
-            ).fetchall()
-        matches = [row[0] for row in rows if model.startswith(row[0])]
-        if not matches:
-            raise
-        return get_price(provider, max(matches, key=len), at=at)
+    return get_price(provider, model, at=at)
 
 
 def has_price(provider, model) -> bool:

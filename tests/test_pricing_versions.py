@@ -230,6 +230,28 @@ def test_clearing_prices_keeps_history():
     assert pricing.calculate_cost("test-model", 100, 100, provider="local") is None
 
 
+@pytest.mark.parametrize("model", ["test-model", "test-model-001"])
+def test_clearing_manual_price_restores_only_exact_fallback(monkeypatch, model):
+    monkeypatch.setitem(pricing.PRICES, "test-model", (Decimal("1"), Decimal("2")))
+    monkeypatch.setattr(providers, "_env_key", lambda spec: True)
+    providers.save_provider("groq", model=model, price_in="3", price_out="4")
+    manual = versions.get_price("groq", model)
+
+    providers.save_provider("groq", model=model)
+    history = versions.list_versions("groq", model)
+    closed = next(row for row in history if row["id"] == manual["id"])
+    assert closed["effective_to"] is not None
+    assert versions.get_price("groq", model, at=manual["effective_from"])["input_price"] == Decimal("3")
+    if model == "test-model":
+        restored = versions.get_price("groq", model)
+        assert restored["source"] == "fallback"
+        assert (restored["input_price"], restored["output_price"]) == (Decimal("1"), Decimal("2"))
+    else:
+        with pytest.raises(versions.PriceNotFound):
+            versions.get_price("groq", model)
+        assert len(history) == 1
+
+
 def test_provider_save_preserves_exact_decimal_and_actor():
     providers.save_provider("local", base_url="http://localhost/v1", model="test-model",
                             price_in="1.123456789012345678901", price_out="2", created_by="admin")
