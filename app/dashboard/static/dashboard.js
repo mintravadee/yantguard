@@ -225,7 +225,7 @@ function renderTodo() {
     const text = b.state === "exceeded" ? "has used up its budget, so its requests are refused" : "has used " + Math.floor(b.percent) + "% of its budget";
     rows.push(attentionRow("warning", b.department, text, button("Change limit", () => openLimitDialog(b.department, b.limit_exact ?? b.limit))));
   });
-  troubled.forEach(([p, [kind, words]]) => rows.push(attentionRow("warning", p.label, kind === "failed" ? "is not working: " + words.toLowerCase() : words === "No key" ? "has no key" : "has no price, so its cost is not counted",
+  troubled.forEach(([p, [kind, words]]) => rows.push(attentionRow("warning", p.label, kind === "failed" ? "is not working: " + words.toLowerCase() : words === "No key" ? "has no key" : "has no price, so its requests are blocked",
     button("Open", () => { openProvider = p.name; showTab("providers"); }))));
   const known = manageData && providerData && summaryData, open = rows.length + Math.max(0, signups.length - MAX_SIGNUP_ROWS - 1);
   box.replaceChildren(); box.classList.toggle("calm", !rows.length);
@@ -943,7 +943,7 @@ function providerState(p) {
   return (t && t.ok) || answered ? ["good", "Working"] : ["untested", "Not tested yet"];
 }
 const providerUsers = (name) => (manageData ? manageData.departments.filter((d) => d.providers.includes(name)) : []);
-const priceText = (p) => p.price_in == null ? "Not set, so its cost is not counted" : "$" + p.price_in + " in, $" + p.price_out + " out per 1M tokens";
+const priceText = (p) => p.price_in == null ? "Not set, so requests are blocked" : "$" + p.price_in + " in, $" + p.price_out + " out per 1M tokens";
 function providerDetails(p) {
   const box = el("div", { class: "details-box" }), actions = el("div", { class: "inline" }), departments = manageData ? manageData.departments : [];
   actions.append(button("Test again", () => testProvider(p)), button("Change key", () => openProviderEdit(p, "key")), button("Model and price", () => openProviderEdit(p, "model")));
@@ -1011,7 +1011,7 @@ function showKnownPrice() {
   $("pv-in").placeholder = wizard.known ? known.in : ""; $("pv-out").placeholder = wizard.known ? known.out : "";
   if (known && exists && !$("pv-in").value && !$("pv-out").value) { $("pv-in").value = known.in; $("pv-out").value = known.out; }
   $("pv-unknown-box").hidden = !!known;
-  $("pv-price-note").textContent = wizard.known ? "Known price per 1M tokens. Leave empty to use it." : "Per 1M tokens, from the provider's price page. Without a price, its cost is not counted in budgets." + (wizard.preset.local ? " Enter 0 if it is free." : "");
+  $("pv-price-note").textContent = wizard.known ? "Known price per 1M tokens. Leave empty to use it." : "Per 1M tokens, from the provider's price page. Without a price, requests to this model are blocked." + (wizard.preset.local ? " Enter 0 if it is free." : "");
 }
 $("pv-model").addEventListener("input", showKnownPrice);
 $("pv-key").addEventListener("input", () => {
@@ -1060,7 +1060,7 @@ async function openProviderEdit(p, part) {
   editedProvider = p; editPart = part; openDialog($("provider-edit-dialog"), $("form-provider-edit"), $("pe-error"));
   $("pe-title").textContent = (part === "key" ? "Change key: " : "Model and price: ") + p.label; $("pe-key-part").hidden = part !== "key"; $("pe-model-part").hidden = part === "key";
   $("pe-url-box").hidden = !p.base_url; $("pe-url").value = p.base_url || ""; $("pe-model").value = p.model || ""; $("pe-in").value = p.price_in == null ? "" : p.price_in; $("pe-out").value = p.price_out == null ? "" : p.price_out;
-  $("pe-price-note").textContent = "Per 1M tokens. Without a price, its cost is not counted in budgets."; $("pe-models").replaceChildren();
+  $("pe-price-note").textContent = "Per 1M tokens. Without a price, requests to this model are blocked."; $("pe-models").replaceChildren();
   if (part === "key") { $("pe-key").focus(); return; }
   $("pe-model").focus();
   try {                                            // the model names are a help, not needed to save

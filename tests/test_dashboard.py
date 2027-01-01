@@ -226,3 +226,13 @@ def test_moving_a_user_to_another_department(client):
 def test_made_up_passwords_are_long_random_and_accepted():
     many = {admins.new_password() for _ in range(200)}
     assert len(many) == 200 and all(re.fullmatch(r"([a-z]{4}-){3}\d{2}", p) for p in many)
+
+
+def test_missing_price_messages_say_requests_are_blocked(client):
+    """A model without a price is refused (SPEC PR-14), so the page must not say it only goes uncounted."""
+    js = client.get("/dashboard/static/dashboard.js").text
+    assert "cost is not counted" not in js
+    assert "has no price, so its requests are blocked" in js
+    assert "Not set, so requests are blocked" in js
+    assert js.count("Without a price, requests to this model are blocked.") == 2   # add and edit windows
+    assert "I do not know the price yet (requests stay blocked until you set one)" in client.get("/dashboard").text
