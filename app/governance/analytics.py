@@ -10,8 +10,8 @@ from decimal import Decimal
 from app.governance.db import get_conn, init_db
 
 SINCE = "r.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)"
-DEPT = "COALESCE(d.name, '(no user)')"
-FROM = "FROM requests r LEFT JOIN users u ON u.name = r.user_name LEFT JOIN departments d ON d.id = u.department_id"
+NO_DEPARTMENT = "(no user)"
+NO_USER = "(no key)"
 
 STATUS_LABELS = {
     200: "Answered",
@@ -33,10 +33,7 @@ def _window(days: int) -> str:
     return f"-{int(days)} days"
 
 
-def _rows(sql: str, params: tuple) -> list:
-    init_db()
-    with get_conn() as conn:
-        rows = [dict(r) for r in conn.execute(sql, params)]
+def _format_costs(rows: list) -> list:
     for row in rows:
         if row.get("cost_usd") is not None:
             row["cost_usd"] = Decimal(row["cost_usd"])
@@ -44,6 +41,20 @@ def _rows(sql: str, params: tuple) -> list:
             # for display and grouping, even beyond the JSON number precision.
             row["cost_usd_exact"] = format(row["cost_usd"], ".12f")
     return rows
+
+
+def _hydrate_department(row: dict) -> dict:
+    raw = row.pop("raw_department")
+    row["no_department"] = raw is None
+    row["department"] = NO_DEPARTMENT if raw is None else raw
+    return row
+
+
+def _rows(sql: str, params: tuple) -> list:
+    init_db()
+    with get_conn() as conn:
+        rows = [dict(r) for r in conn.execute(sql, params)]
+    return _format_costs(rows)
 
 
 def kpis(days: int = 30) -> dict:
@@ -69,34 +80,86 @@ def kpis(days: int = 30) -> dict:
 
 def daily(days: int = 30) -> list:
     """One row per day and department: requests and cost."""
-    return _rows(
-        f"""SELECT substr(r.created_at, 1, 10) AS day, {DEPT} AS department,
+    rows = _rows(
+        f"""SELECT substr(r.created_at, 1, 10) AS day, r.department AS raw_department,
                    COUNT(*) AS requests, COALESCE(cost_sum(r.cost_usd), 0) AS cost_usd
-            {FROM} WHERE {SINCE}
-            GROUP BY day, department ORDER BY day, department""",
+            FROM requests r WHERE {SINCE}
+            GROUP BY day, r.department
+            ORDER BY day, r.department IS NULL, r.department""",
         (_window(days),),
     )
+    return [_hydrate_department(row) for row in rows]
 
 
 def by_department(days: int = 30) -> list:
-    return _rows(
-        f"""SELECT {DEPT} AS department, COUNT(*) AS requests,
+    rows = _rows(
+        f"""SELECT r.department AS raw_department, COUNT(*) AS requests,
                    COALESCE(SUM(r.total_tokens), 0) AS tokens,
                    COALESCE(cost_sum(r.cost_usd), 0) AS cost_usd
-            {FROM} WHERE {SINCE} GROUP BY department ORDER BY cost_usd COLLATE decimal_order DESC, requests DESC""",
+            FROM requests r WHERE {SINCE}
+            GROUP BY r.department
+            ORDER BY cost_usd COLLATE decimal_order DESC, requests DESC,
+                     r.department IS NULL, r.department""",
         (_window(days),),
     )
+    return [_hydrate_department(row) for row in rows]
 
 
-def by_user(days: int = 30, limit: int = 10) -> list:
-    return _rows(
-        f"""SELECT COALESCE(r.user_name, '{NO_USER}') AS user, {DEPT} AS department,
-                   COUNT(*) AS requests, COALESCE(SUM(r.total_tokens), 0) AS tokens,
-                   COALESCE(cost_sum(r.cost_usd), 0) AS cost_usd
-            {FROM} WHERE {SINCE} GROUP BY user, department
-            ORDER BY cost_usd COLLATE decimal_order DESC, requests DESC LIMIT ?""",
-        (_window(days), limit),
-    )
+def by_user(days: int = 30, limit: int = 10, *, department: str = "", no_department: bool = False) -> list:
+    where, params = [SINCE], [_window(days)]
+    if no_department:
+        where.append("r.department IS NULL")
+    if department:
+        where.append("r.department = ?")
+        params.append(department)
+    where_sql = " AND ".join(where)
+    init_db()
+    with get_conn() as conn:
+        users = _format_costs([dict(r) for r in conn.execute(
+            f"""SELECT r.user_name AS raw_user, COUNT(*) AS requests,
+                       COALESCE(SUM(r.total_tokens), 0) AS tokens,
+                       COALESCE(cost_sum(r.cost_usd), 0) AS cost_usd
+                FROM requests r WHERE {where_sql}
+                GROUP BY r.user_name
+                ORDER BY cost_usd COLLATE decimal_order DESC, requests DESC,
+                         r.user_name IS NULL, r.user_name
+                LIMIT ?""",
+            (*params, limit),
+        )])
+        if not users:
+            return []
+        named = [u["raw_user"] for u in users if u["raw_user"] is not None]
+        has_null = any(u["raw_user"] is None for u in users)
+        user_clauses, user_params = [], []
+        if named:
+            placeholders = ", ".join("?" for _ in named)
+            user_clauses.append(f"r.user_name IN ({placeholders})")
+            user_params.extend(named)
+        if has_null:
+            user_clauses.append("r.user_name IS NULL")
+        breakdown_rows = _format_costs([dict(r) for r in conn.execute(
+            f"""SELECT r.user_name AS raw_user, r.department AS raw_department,
+                       COUNT(*) AS requests, COALESCE(SUM(r.total_tokens), 0) AS tokens,
+                       COALESCE(cost_sum(r.cost_usd), 0) AS cost_usd
+                FROM requests r WHERE {where_sql} AND ({" OR ".join(user_clauses)})
+                GROUP BY r.user_name, r.department
+                ORDER BY cost_usd COLLATE decimal_order DESC, requests DESC,
+                         r.department IS NULL, r.department""",
+            (*params, *user_params),
+        )])
+    grouped = {}
+    for b in breakdown_rows:
+        raw_user = b.pop("raw_user")
+        grouped.setdefault(raw_user, []).append(_hydrate_department(b))
+    result = []
+    for u in users:
+        raw_user = u.pop("raw_user")
+        depts = grouped.get(raw_user, [])
+        u["user"] = NO_USER if raw_user is None else raw_user
+        u["departments"] = depts
+        u["department"] = depts[0]["department"] if len(depts) == 1 else ", ".join(d["department"] for d in depts)
+        result.append(u)
+    return result
 
 
 def by_model(days: int = 30) -> list:
@@ -153,11 +216,9 @@ def security_summary(days: int = 30) -> list:
 
 
 # ---------------------------------------------------------------- request log
-NO_USER = "(no key)"
-
-
-def request_page(days: int = 30, *, outcome: str = "", user: str = "", provider: str = "",
-                 before: tuple | None = None, limit: int = 50) -> dict:
+def request_page(days: int = 30, *, outcome: str = "", user: str = "", department: str = "",
+                 no_department: bool = False, provider: str = "", before: tuple | None = None,
+                 limit: int = 50) -> dict:
     """One page of the request log, newest first.
 
     outcome: "" = all, "answered", "problems" (everything else), or an outcome_key such as "429-budget".
@@ -176,6 +237,11 @@ def request_page(days: int = 30, *, outcome: str = "", user: str = "", provider:
     elif user:
         where.append("r.user_name = ?")
         params.append(user)
+    if no_department:
+        where.append("r.department IS NULL")
+    if department:
+        where.append("r.department = ?")
+        params.append(department)
     if provider:
         where.append("r.provider = ?")
         params.append(provider)
@@ -183,23 +249,33 @@ def request_page(days: int = 30, *, outcome: str = "", user: str = "", provider:
         where.append("(r.created_at, r.id) < (?, ?)")
         params += before
     rows = _rows(
-        f"""SELECT r.id AS id, r.created_at AS time, COALESCE(r.user_name, '{NO_USER}') AS user, d.name AS department,
+        f"""SELECT r.id AS id, r.created_at AS time, COALESCE(r.user_name, '{NO_USER}') AS user,
+                   r.department AS department,
                    r.provider AS provider, r.model AS model, r.total_tokens AS tokens, r.cost_usd AS cost_usd,
                    r.status_code AS status_code, r.latency_ms AS latency_ms, r.error AS error,
                    {OVER_BUDGET} AS over_budget
-            {FROM} WHERE {" AND ".join(where)} ORDER BY r.created_at DESC, r.id DESC LIMIT ?""",
+            FROM requests r WHERE {" AND ".join(where)} ORDER BY r.created_at DESC, r.id DESC LIMIT ?""",
         (BUDGET_ERROR, *params, limit + 1),
     )
     return {"requests": [_name_outcome(r) for r in rows[:limit]], "more": len(rows) > limit}
 
 
 def log_choices(days: int = 30) -> dict:
-    """The users and providers that appear in the log, for its filter lists."""
+    """The users, departments and providers that appear in the log, for its filter lists."""
     users = _rows(f"SELECT DISTINCT COALESCE(r.user_name, '{NO_USER}') AS v FROM requests r WHERE {SINCE} "
                   "ORDER BY v LIMIT 500", (_window(days),))
+    departments = _rows(f"SELECT DISTINCT r.department AS v FROM requests r WHERE {SINCE} "
+                        "AND r.department IS NOT NULL ORDER BY v LIMIT 500", (_window(days),))
+    no_dept = _rows(f"SELECT 1 AS v FROM requests r WHERE {SINCE} AND r.department IS NULL LIMIT 1",
+                    (_window(days),))
     names = _rows(f"SELECT DISTINCT r.provider AS v FROM requests r WHERE {SINCE} AND r.provider IS NOT NULL "
                   "ORDER BY v LIMIT 50", (_window(days),))
-    return {"users": [r["v"] for r in users], "providers": [r["v"] for r in names]}
+    return {
+        "users": [r["v"] for r in users],
+        "departments": [r["v"] for r in departments],
+        "has_no_department": bool(no_dept),
+        "providers": [r["v"] for r in names],
+    }
 
 
 # ---------------------------------------------------------------- one user (the user page)

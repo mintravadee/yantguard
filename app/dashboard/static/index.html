@@ -141,6 +141,7 @@
         <button id="log-outcome" type="button" class="small" hidden></button>
         <button type="button" class="hint" data-hint="The log keeps who, when, the cost and the result. Message text is not stored here." aria-label="Help: request log">?</button>
         <div class="log-filters">
+          <select id="log-department" aria-label="Department"></select>
           <select id="log-user" aria-label="User"></select>
           <select id="log-provider" aria-label="AI provider"></select>
         </div>
@@ -248,7 +249,7 @@
   <form id="form-move">
     <h3 class="flush">Move <span id="move-title"></span></h3>
     <label>New department <select id="move-to"></select></label>
-    <p class="muted note">What they spent this month counts for the new department too.</p>
+    <p class="muted note">Past spending stays with the previous department. New requests count towards the new department.</p>
     <p id="move-error" class="error" role="alert" hidden></p>
     <div class="row-form"><button type="submit" class="add">Move</button><button id="move-cancel" type="button">Cancel</button></div>
   </form>

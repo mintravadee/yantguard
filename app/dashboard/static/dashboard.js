@@ -239,35 +239,77 @@ function renderTodo() {
 }
 // ---- usage page: who uses it, which AI, and did it work
 const MAX_USAGE_ROWS = 10;
-const usage = { view: "departments", department: "", sort: "cost_usd", all: false };
+const usage = { view: "departments", department: "", noDepartment: false, sort: "cost_usd", all: false, rows: null, limit: 100, ask: 0 };
 const USAGE_FORMAT = { cost_usd: money, requests: int, tokens: compact };
 function exactTile(label, value, exact, sub) { const t = kpiTile(label, value, sub); if (exact) t.title = exact; return t; }
-function showUsage(view, department) {
-  usage.view = view; usage.department = department || ""; usage.all = false; renderUsageList();
+function compareMetric(a, b, key) {
+  if (key === "cost_usd") {
+    const diff = usdUnits(b.cost_usd_exact ?? b.cost_usd) - usdUnits(a.cost_usd_exact ?? a.cost_usd);
+    return diff > 0n ? 1 : diff < 0n ? -1 : b.requests - a.requests;
+  }
+  return b[key] - a[key];
+}
+function barPercent(row, top, key) {
+  if (key === "cost_usd") {
+    const max = usdUnits(top.cost_usd_exact ?? top.cost_usd);
+    return max > 0n ? Number(usdUnits(row.cost_usd_exact ?? row.cost_usd) * 10000n / max) / 100 : 0;
+  }
+  return top[key] > 0 ? row[key] / top[key] * 100 : 0;
+}
+function departmentLabel(name, isNone) { return isNone ? "(no department)" : name; }
+function breakdownText(row) {
+  const list = row.departments && row.departments.length ? row.departments
+    : [{ department: row.department, no_department: false, cost_usd: row.cost_usd, cost_usd_exact: row.cost_usd_exact }];
+  return list.map((d) => departmentLabel(d.department, d.no_department) + " " + money(d.cost_usd_exact ?? d.cost_usd)).join(" · ");
+}
+async function loadUsageUsers() {
+  const ask = ++usage.ask;
+  const q = new URLSearchParams({ days: $("days").value, department: usage.department });
+  if (usage.noDepartment) q.set("no_department", "true");
+  try {
+    const r = await fetch("/dashboard/api/usage/users?" + q, { cache: "no-store" });
+    if (r.status === 401) { location.replace("/dashboard/login"); return; }
+    if (!r.ok) throw new Error("The server answered HTTP " + r.status + ".");
+    const d = await r.json();
+    if (ask !== usage.ask) return;
+    usage.rows = d.users; usage.limit = d.user_limit;
+    renderUsageList();
+  } catch (e) { if (ask === usage.ask) notify("Could not load users for this department: " + e.message, false); }
+}
+function showUsage(view, department, noDepartment) {
+  usage.view = view; usage.department = department || ""; usage.noDepartment = !!noDepartment; usage.all = false; usage.rows = null;
+  if (usage.view === "users" && (usage.department || usage.noDepartment)) { renderUsageList(); loadUsageUsers(); return; }
+  ++usage.ask; renderUsageList();
 }
 function renderUsageList() {
   if (!summaryData) return;
-  const users = usage.view === "users", key = usage.sort, box = $("usage-list"), chip = $("usage-filter");
+  const users = usage.view === "users", filtered = !!(usage.department || usage.noDepartment), key = usage.sort, box = $("usage-list"), chip = $("usage-filter");
   ["departments", "users"].forEach((v) => $("show-" + v).setAttribute("aria-pressed", String(v === usage.view)));
-  chip.hidden = !usage.department; chip.textContent = usage.department + " ✕"; chip.setAttribute("aria-label", "Show the users of every department, not only " + usage.department);
-  const rows = (users ? summaryData.by_user : summaryData.by_department).filter((r) => !usage.department || r.department === usage.department)
-    .slice().sort((a, b) => b[key] - a[key]);
+  const label = departmentLabel(usage.department, usage.noDepartment);
+  chip.hidden = !filtered; chip.textContent = label + " ✕"; chip.setAttribute("aria-label", "Show the users of every department, not only " + label);
+  if (users && filtered && usage.rows === null) { box.replaceChildren(emptyState("Loading ...")); return; }
+  const source = users ? (filtered ? usage.rows : summaryData.by_user) : summaryData.by_department;
+  const rows = source.slice().sort((a, b) => compareMetric(a, b, key));
   box.replaceChildren();
   if (!rows.length) { box.appendChild(emptyState("No requests in this period.")); return; }
-  const top = rows[0][key];
+  const top = rows[0];
   rows.slice(0, usage.all ? rows.length : MAX_USAGE_ROWS).forEach((r) => {
-    const name = users ? r.user : r.department, bar = el("span", { class: "bar" }), fill = el("span");
-    fill.style.width = (top > 0 ? r[key] / top * 100 : 0) + "%"; bar.appendChild(fill);
+    const name = users ? r.user : departmentLabel(r.department, r.no_department), bar = el("span", { class: "bar" }), fill = el("span");
+    fill.style.width = barPercent(r, top, key) + "%"; bar.appendChild(fill);
     const words = el("span", { class: "name" }, name);
-    if (users && !usage.department) words.appendChild(el("small", {}, r.department));
+    if (users && !filtered) words.appendChild(el("small", {}, breakdownText(r)));
     const row = el("button", { type: "button", class: "row usage-row", title: money(r.cost_usd_exact ?? r.cost_usd) + " · " + plural(r.requests, "request") + " · " + plural(r.tokens, "token") });
     row.append(words, bar, el("span", { class: "amount" }, USAGE_FORMAT[key](r[key + "_exact"] ?? r[key])), icon("next"));
-    row.addEventListener("click", () => { if (users) openRequests({ user: r.user }); else showUsage("users", r.department); });
+    row.addEventListener("click", () => {
+      if (users) openRequests(filtered ? { user: r.user, department: usage.department, noDepartment: usage.noDepartment } : { user: r.user });
+      else showUsage("users", r.no_department ? "" : r.department, !!r.no_department);
+    });
     box.appendChild(row);
   });
   const more = el("div", { class: "more" });
   if (rows.length > MAX_USAGE_ROWS) more.appendChild(button(usage.all ? "Show fewer" : "Show all " + rows.length, () => { usage.all = !usage.all; renderUsageList(); }));
-  if (users && summaryData.by_user.length >= summaryData.user_limit) more.appendChild(el("span", { class: "muted" }, "Only the " + summaryData.user_limit + " users with the highest cost are listed."));
+  const limit = filtered ? usage.limit : summaryData.user_limit;
+  if (users && source.length >= limit) more.appendChild(el("span", { class: "muted" }, "Only the " + limit + " users with the highest cost are listed."));
   if (more.childNodes.length) box.appendChild(more);
 }
 function renderModels(list) {
@@ -306,8 +348,11 @@ function renderUsage(d) {
     exactTile("Requests", compact(k.requests), int(k.requests), "last " + d.days + " days"),
     exactTile("Tokens", compact(k.tokens), int(k.tokens), "last " + d.days + " days"),
     exactTile("Answer time", seconds(k.avg_latency_ms), k.avg_latency_ms == null ? "" : Math.round(k.avg_latency_ms) + " ms", "average"));
-  if (usage.department && !d.by_department.some((x) => x.department === usage.department)) usage.department = "";
-  renderUsageList(); renderModels(d.by_model); renderResults(d.outcomes);
+  if (usage.noDepartment && !d.by_department.some((x) => x.no_department)) { usage.noDepartment = false; usage.rows = null; }
+  if (usage.department && !d.by_department.some((x) => !x.no_department && x.department === usage.department)) { usage.department = ""; usage.rows = null; }
+  if (usage.view === "users" && (usage.department || usage.noDepartment)) loadUsageUsers();
+  else renderUsageList();
+  renderModels(d.by_model); renderResults(d.outcomes);
 }
 $("show-departments").addEventListener("click", () => showUsage("departments"));
 $("show-users").addEventListener("click", () => showUsage("users"));
@@ -596,17 +641,31 @@ $("show-requests").addEventListener("click", () => showChart("requests"));
 // ---- everything
 // ---- request log: one line per request, details under the line that is open
 const LOG_PAGE = 50, LOG_MAX = 500;
-const log = { outcome: "", outcomeName: "", user: "", provider: "", rows: [], more: false, open: null, ask: 0 };
+const log = { outcome: "", outcomeName: "", user: "", department: "", noDepartment: false, provider: "", rows: [], more: false, open: null, ask: 0 };
+function deptChoiceValue(department, noDepartment) { return noDepartment ? "none" : department ? "dept:" + department : ""; }
+function parseDeptChoice(value) {
+  if (value === "none") return { department: "", noDepartment: true };
+  if (value.startsWith("dept:")) return { department: value.slice(5), noDepartment: false };
+  return { department: "", noDepartment: false };
+}
+function fillDepartmentChoices(values, hasNone, department, noDepartment) {
+  const list = department && !values.includes(department) ? values.concat(department) : values, sel = $("log-department");
+  const options = [el("option", { value: "" }, "All departments"), ...list.map((v) => el("option", { value: "dept:" + v }, v))];
+  if (hasNone || noDepartment) options.push(el("option", { value: "none" }, "(no department)"));
+  sel.replaceChildren(...options);
+  sel.value = deptChoiceValue(department, noDepartment);
+}
 function openRequests(filters) {        // from the Usage page, already filtered
-  Object.assign(log, { outcome: "", outcomeName: "", user: "", provider: "", rows: [], open: null }, filters); showTab("log");
+  Object.assign(log, { outcome: "", outcomeName: "", user: "", department: "", noDepartment: false, provider: "", rows: [], open: null }, filters); showTab("log");
 }
 function setLogFilter(change) { Object.assign(log, { rows: [], open: null }, change); loadLog(); }
 const providerLabel = (name) => ((providerData || []).find((p) => p.name === name) || {}).label || name;
 // older = true adds the next page; otherwise the pages that are open are read again, so nothing closes on a refresh.
 async function loadLog(older) {
   const ask = ++log.ask, last = older ? log.rows[log.rows.length - 1] : null;
-  const q = new URLSearchParams({ days: $("days").value, outcome: log.outcome, user: log.user, provider: log.provider,
+  const q = new URLSearchParams({ days: $("days").value, outcome: log.outcome, user: log.user, department: log.department, provider: log.provider,
     limit: String(older ? LOG_PAGE : Math.min(Math.max(LOG_PAGE, log.rows.length), LOG_MAX)) });
+  if (log.noDepartment) q.set("no_department", "true");
   if (last) { q.set("before_time", last.time); q.set("before_id", last.id); }
   try {
     const r = await fetch("/dashboard/api/requests?" + q, { cache: "no-store" });
@@ -615,7 +674,11 @@ async function loadLog(older) {
     const d = await r.json();
     if (ask !== log.ask) return;                       // a newer question was asked meanwhile
     log.rows = last ? log.rows.concat(d.requests) : d.requests; log.more = d.more;
-    if (!last) { fillChoices("log-user", "All users", d.users, log.user, (u) => u); fillChoices("log-provider", "All providers", d.providers, log.provider, providerLabel); }
+    if (!last) {
+      fillDepartmentChoices(d.departments || [], !!d.has_no_department, log.department, log.noDepartment);
+      fillChoices("log-user", "All users", d.users, log.user, (u) => u);
+      fillChoices("log-provider", "All providers", d.providers, log.provider, providerLabel);
+    }
     renderLog();
   } catch (e) { if (ask === log.ask) notify("Could not load the request log: " + e.message, false); }
 }
@@ -654,13 +717,13 @@ function logRow(r) {
   return open ? [row, logDetails(r)] : [row];
 }
 function renderLog() {
-  const box = $("log-list"), more = $("log-more"), chip = $("log-outcome"), filtered = log.outcome || log.user || log.provider;
+  const box = $("log-list"), more = $("log-more"), chip = $("log-outcome"), filtered = log.outcome || log.user || log.department || log.noDepartment || log.provider;
   $("log-all").setAttribute("aria-pressed", String(!log.outcome)); $("log-answered").setAttribute("aria-pressed", String(log.outcome === "answered"));
   $("log-problems").setAttribute("aria-pressed", String(!!log.outcome && log.outcome !== "answered"));
   chip.hidden = !log.outcomeName; chip.textContent = log.outcomeName + " ✕"; chip.setAttribute("aria-label", "Show everything that was not answered, not only: " + log.outcomeName);
   box.replaceChildren(); more.replaceChildren();
   if (!log.rows.length) {
-    box.appendChild(filtered ? emptyAction("No requests match.", "Clear filters", () => setLogFilter({ outcome: "", outcomeName: "", user: "", provider: "" })) : emptyState("No requests in this period."));
+    box.appendChild(filtered ? emptyAction("No requests match.", "Clear filters", () => setLogFilter({ outcome: "", outcomeName: "", user: "", department: "", noDepartment: false, provider: "" })) : emptyState("No requests in this period."));
     return;
   }
   let day = "";
@@ -676,6 +739,7 @@ $("log-all").addEventListener("click", () => setLogFilter({ outcome: "", outcome
 $("log-answered").addEventListener("click", () => setLogFilter({ outcome: "answered", outcomeName: "" }));
 $("log-problems").addEventListener("click", () => setLogFilter({ outcome: "problems", outcomeName: "" }));
 $("log-outcome").addEventListener("click", () => setLogFilter({ outcome: "problems", outcomeName: "" }));
+$("log-department").addEventListener("change", () => setLogFilter(parseDeptChoice($("log-department").value)));
 $("log-user").addEventListener("change", () => setLogFilter({ user: $("log-user").value }));
 $("log-provider").addEventListener("change", () => setLogFilter({ provider: $("log-provider").value }));
 

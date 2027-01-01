@@ -84,6 +84,7 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
                     self._safe_log(
                         provider, user_name, 403, b"", started,
                         f"Department '{who['department']}' may not use '{provider.lower()}'",
+                        department=department,
                     )
                     return JSONResponse(
                         status_code=403,
@@ -104,7 +105,8 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
                     logger.warning("Budget lookup failed (%s)", type(exc2).__name__)
                     limited = True
                 if limited:
-                    self._safe_log(provider, user_name, 503, b"", started, "Budget check error")
+                    self._safe_log(provider, user_name, 503, b"", started, "Budget check error",
+                                   department=department)
                     return JSONResponse(
                         status_code=503,
                         content={"detail": "The monthly budget could not be checked. Request not sent. Try again."},
@@ -113,6 +115,7 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
                 self._safe_log(
                     provider, user_name, 429, b"", started,
                     f"Department '{who['department']}' used its monthly budget (${budget['limit']:.4f})",
+                    department=department,
                 )
                 return JSONResponse(
                     status_code=429,
@@ -129,11 +132,13 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
                 priced = model is None or has_price(provider.lower(), model)
             except Exception as exc:  # fail closed: never send a request whose price cannot be checked
                 logger.warning("Price check failed (%s)", type(exc).__name__)
-                self._safe_log(provider, user_name, 503, b"", started, "Price check error")
+                self._safe_log(provider, user_name, 503, b"", started, "Price check error",
+                               department=department)
                 return JSONResponse(status_code=503, content={"detail": "The price could not be checked. Request not sent. Try again."})
             if not priced:
                 self._safe_log(provider, user_name, 403, b"", started,
-                               f"No price set for '{provider.lower()}' model '{model}'")
+                               f"No price set for '{provider.lower()}' model '{model}'",
+                               department=department)
                 return JSONResponse(
                     status_code=403,
                     content={"detail": f"No price is set for model '{model}' of '{provider.lower()}'. "
@@ -147,7 +152,8 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
                 result = scan_prompt(prompt)
             except Exception as exc:  # fail closed: never send an unchecked prompt
                 logger.warning("Security filter failed (%s)", type(exc).__name__)
-                self._safe_log(provider, user_name, 503, b"", started, "Security filter error")
+                self._safe_log(provider, user_name, 503, b"", started, "Security filter error",
+                               department=department)
                 return JSONResponse(status_code=503, content={"detail": "Security filter error. Request not sent."})
             try:
                 write_audit(user_name, department, provider, result["findings"])
@@ -155,7 +161,8 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
                 logger.warning("Could not write audit log (%s)", type(exc).__name__)
             if result["blocked"]:
                 rules = ", ".join(result["blocked"])
-                self._safe_log(provider, user_name, 400, b"", started, f"Blocked by security filter: {rules}")
+                self._safe_log(provider, user_name, 400, b"", started, f"Blocked by security filter: {rules}",
+                               department=department)
                 return JSONResponse(
                     status_code=400,
                     content={"detail": f"Your prompt was blocked by the security filter ({rules}). "
@@ -180,7 +187,7 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
 
         response = await call_next(request)
         raw = b"".join([chunk async for chunk in response.body_iterator])
-        self._safe_log(provider, user_name, response.status_code, raw, started)
+        self._safe_log(provider, user_name, response.status_code, raw, started, department=department)
 
         headers = dict(response.headers)
         if warning:
@@ -194,17 +201,17 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
             media_type=response.media_type,
         )
 
-    def _safe_log(self, provider, user_name, status_code, raw, started, error=None):
+    def _safe_log(self, provider, user_name, status_code, raw, started, error=None, department=None):
         try:
             self._record(
                 provider, user_name, status_code, raw,
-                int((time.perf_counter() - started) * 1000), error,
+                int((time.perf_counter() - started) * 1000), error, department=department,
             )
         except Exception as exc:  # logging must never break a request
             logger.warning("Could not write request log (%s)", type(exc).__name__)
 
     @staticmethod
-    def _record(provider, user_name, status_code, raw, latency_ms, error=None):
+    def _record(provider, user_name, status_code, raw, latency_ms, error=None, department=None):
         try:
             data = json.loads(raw) if raw else {}
         except Exception:
@@ -226,6 +233,7 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
         init_db()
         log_request(
             user_name=user_name,
+            department=department,
             provider=data.get("provider", provider) if ok else provider,
             model=model,
             prompt_tokens=usage.get("prompt_tokens"),

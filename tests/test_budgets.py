@@ -29,13 +29,13 @@ def setup(monkeypatch):
     users.grant_provider("Engineering", "groq")
 
 
-def spend(user, usd, when="now"):
+def spend(user, usd, when="now", department="Engineering"):
     init_db()
     with get_conn() as conn:
         created = "strftime('%Y-%m-%dT%H:%M:%fZ','now')" if when == "now" else f"'{when}'"
         conn.execute(
-            f"INSERT INTO requests (created_at, user_name, provider, cost_usd, status_code, success) "
-            f"VALUES ({created}, ?, 'groq', ?, 200, 1)", (user, usd))
+            f"INSERT INTO requests (created_at, user_name, department, provider, cost_usd, status_code, success) "
+            f"VALUES ({created}, ?, ?, 'groq', ?, 200, 1)", (user, department, usd))
 
 
 def post(key):
@@ -85,7 +85,7 @@ def test_only_this_month_and_this_department_count():
     users.create_user("ivy", "Interns")
     budgets.set_budget("Engineering", 10)
     spend("alice", 50, when="2020-01-15T10:00:00.000Z")  # old month
-    spend("ivy", 50)                                      # other department
+    spend("ivy", 50, department="Interns")                # other department
     assert budgets.budget_status("Engineering")["spent"] == 0
 
 
@@ -183,3 +183,59 @@ def test_budget_check_error_fails_closed_when_budget_lookup_also_fails(monkeypat
 
     monkeypatch.setattr(request_log, "has_budget", broken)
     assert post(key).status_code == 503
+
+
+def test_moving_employee_preserves_department_spend_and_keeps_old_department_blocked(monkeypatch):
+    from app.governance import analytics, pricing_versions
+
+    pricing_versions.create_version("groq", "test-transfer-model", "80", "0", effective_from=pricing_versions.now())
+    monkeypatch.setenv("GROQ_MODEL", "test-transfer-model")
+    usage_queue = iter([
+        {"prompt_tokens": 1_000_000, "completion_tokens": 0, "total_tokens": 1_000_000},   # $80
+        {"prompt_tokens": 62_500, "completion_tokens": 0, "total_tokens": 62_500},         # $5
+    ])
+
+    async def generate(prompt):
+        return {"provider": "groq", "model": "test-transfer-model", "answer": "hi", "usage": next(usage_queue)}
+
+    monkeypatch.setattr(groq_client, "generate", generate)
+
+    users.create_department("Sales")
+    users.create_department("HR")
+    users.grant_provider("Sales", "groq")
+    users.grant_provider("HR", "groq")
+    users.create_user("Ann", "Sales")
+    users.create_user("Ben", "Sales")
+    ann_key = users.create_api_key("Ann")
+    ben_key = users.create_api_key("Ben")
+    budgets.set_budget("Sales", 80)
+    budgets.set_budget("HR", 10)
+
+    # Ann spends $80 in Sales, hitting Sales' limit.
+    assert post(ann_key).status_code == 200
+    assert budgets.budget_status("Sales")["spent"] == Decimal("80")
+    assert budgets.budget_status("Sales")["state"] == "exceeded"
+
+    # Moving Ann to HR must not move her past spending or unblock Sales.
+    users.move_user("Ann", "HR")
+    assert budgets.budget_status("Sales")["spent"] == Decimal("80")
+    assert budgets.budget_status("HR")["spent"] == Decimal("0")
+    assert post(ben_key).status_code == 429
+
+    # Ann's next request ($5) uses HR's budget; Sales stays $80 and HR becomes $5.
+    budgets.set_budget("HR", 5)
+    assert post(ann_key).status_code == 200
+    assert budgets.budget_status("Sales")["spent"] == Decimal("80")
+    assert budgets.budget_status("HR")["spent"] == Decimal("5")
+    assert budgets.budget_status("HR")["state"] == "exceeded"
+    # Ann is now blocked by HR's budget, confirming her subsequent requests check HR.
+    assert post(ann_key).status_code == 429
+
+    deps = {row["department"]: row["cost_usd"] for row in analytics.by_department(30)}
+    assert deps["Sales"] == Decimal("80") and deps["HR"] == Decimal("5")
+    ann = next(row for row in analytics.by_user(30) if row["user"] == "Ann")
+    assert ann["cost_usd"] == Decimal("85")
+    assert [(d["department"], d["cost_usd"]) for d in ann["departments"]] == [
+        ("Sales", Decimal("80")),
+        ("HR", Decimal("5")),
+    ]

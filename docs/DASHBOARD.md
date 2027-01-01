@@ -16,18 +16,18 @@ From top to bottom:
 
 ## Usage
 Four numbers (cost, requests, tokens, answer time), then:
-- **Who uses it:** one ranked list, by department or by user, sorted by cost, requests or tokens. A department opens its users; a user opens their requests in the Request log. At most 100 users are listed (`USER_LIMIT` in `app/dashboard/routes.py`), and the page says so when the list is cut.
+- **Who uses it:** one ranked list, by department or by user, sorted by cost, requests or tokens. Requests stay attributed to the department the employee belonged to when each request was made. In the all-users view, each employee appears once with their total and a per-department breakdown underneath. Opening a department loads up to 100 top users filtered to that department on the server (`GET /dashboard/api/usage/users`, `USER_LIMIT` in `app/dashboard/routes.py`), and opening an employee from a department opens the Request log filtered to both that employee and that department; opening an employee from All users shows their requests across all departments. The page says when the 100-user limit is reached.
 - **AI models:** cost and average answer time of each model.
 - **Results:** how requests ended. Green = answered, amber = refused by our own rules, red = a problem at the AI provider. "Budget used up" (our refusal) and "AI provider busy or out of quota" are both HTTP 429; they are told apart by the reason stored in the request log.
 
 ## Request log
-One line per request, newest first and grouped by day: time, user, result, cost. A line opens for the reason, the AI, tokens, time taken and HTTP code. Filters: All / Answered / Not answered, user, AI provider, and the period picker in the header. **Show older** adds 50 more. A result clicked on Usage opens here showing only that result. Message text is not stored in this log. The page reads `GET /dashboard/api/requests` (`request_page()` in `app/governance/analytics.py`).
+One line per request, newest first and grouped by day: time, user, result, cost. A line opens for the reason, the AI, department, tokens, time taken and HTTP code. Filters: All / Answered / Not answered, department, user, AI provider, and the period picker in the header. **Show older** adds 50 more while keeping active filters. A result or employee clicked on Usage opens here with matching filters. Message text is not stored in this log. The page reads `GET /dashboard/api/requests` (`request_page()` in `app/governance/analytics.py`).
 
 ## People
 - **Waiting for approval** appears only when someone is waiting: choose a department and Approve, or Reject.
 - **Users:** one line each; search by name, email or department. A line opens for **Reset password** (or **Set up sign-in**), **Change department** and **Turn off access**. Under **More**: API keys, and removing the email sign-in.
 - **+ Add user** asks for name, email and department. Yant Guard makes a random password (about 45 bits) and shows it once, in a message to copy and send privately. Only a hash is stored. Tick "This is a program" to get an API key instead; people do not need one.
-- Moving someone also moves what they already spent this month, because spending is counted by a person's current department.
+- Moving someone keeps past requests and spending with the previous department; only new requests count towards the new department. Databases upgraded from versions before per-request department recording are backfilled once using each employee's current department at upgrade time (earlier moves before that upgrade cannot be reconstructed).
 - **Departments:** people, allowed AI and budget on one line; open it to change them. "No AI allowed" means nobody there can ask anything. Taking a provider away asks first.
 
 ## Providers
