@@ -4,7 +4,7 @@ Open `/dashboard` (or the YantGuard desktop app). Files: `app/dashboard/static/`
 
 ## Pages (left menu)
 - **Monitor:** Overview, Usage (numbers for the period, departments, users, outcomes, models), Security (what the filter caught, editable filter rules, audit entries), Request log.
-- **Manage:** People (sign-up requests, users and API keys, email logins, departments, allowed providers and budgets), Providers (add, test, edit, remove AI providers), Settings (admins, sign-ups, employee app address, backup, admin activity).
+- **Manage:** People (sign-up requests, users and API keys, email logins, departments, allowed providers and budgets), Providers (add, test, edit, remove AI providers), Price history (every price change), Settings (admins, sign-ups, employee app address, backup, admin activity).
 - A red number on **People** counts waiting sign-up requests; **Providers** shows "!" when no AI provider is set up, a provider has a problem, or synced prices need a look.
 
 ## Overview
@@ -46,6 +46,12 @@ One line per request, newest first and grouped by day: time, user, result, cost.
 - Needs attention lists new prices waiting for review, models missing from the list, and a last sync older than 30 days. It only looks at the models in use.
 - Every sync, approval, rejection, cancellation and "Keep using" is in the admin activity. API: `GET /dashboard/api/prices`, and `POST` to `/prices/sync`, `/prices/{id}/approve`, `/prices/{id}/reject`, `/prices/{id}/cancel` and `/prices/{id}/keep`.
 
+## Price history
+- Every price change, newest first: when, model and provider, old price, new price, type (Your price, Synced price or Built-in price) and who did it. Nothing can be edited here.
+- Models and providers that are no longer used stay in the list. The built-in prices a new install starts with are not changes; they appear as the old price when they are replaced.
+- "No price" means the price ended without another one, so requests to that model were blocked. "By" is "-" for prices imported from a file, and when an own price was cleared without another one; the admin activity in Settings still shows who saved the provider.
+- The page reads `GET /dashboard/api/price-history` (`price_changes()` in `app/governance/pricing_versions.py`) and lists the newest 1,000 changes.
+
 ## Security
 - **Filter status:** on, or a red warning when `YANTGUARD_FILTER=false` switches it off for the whole server. The Overview shows the same warning.
 - **What to look for:** each kind of data with **Hide** (`mask`), **Stop** (`block`) or **Off**. A stricter choice is saved at once; a weaker one asks first. Kinds and patterns are defined in `app/governance/security.py`; the plain names shown here are in `RULE_TEXT` in `dashboard.js`.
@@ -59,7 +65,7 @@ One line per request, newest first and grouped by day: time, user, result, cost.
 Explanations sit behind small **?** buttons next to headings (hover or click). Adding things is done with buttons and small dialogs: **+ Add user** and **+ Add department**. A new install shows a three-step **Get started** card on the Overview (provider, department, user); it disappears when all three are done. Empty lists show a button for the next step.
 
 ## Tables
-Every table has sortable headers (click twice to reverse). Tables with more than 8 rows get a search box, and long tables open 25 rows at a time ("Show more"). Search and sort survive a refresh.
+The Price history table has sortable headers (click twice to reverse) and a search box, and opens 25 rows at a time ("Show more"). Search and sort survive a refresh.
 
 ## Safety and feedback
 - Everything that takes something away (access, a provider, a key, a password, a sign-up request) asks first in a dialog (Cancel is the default; Esc cancels).

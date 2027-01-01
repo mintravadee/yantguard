@@ -19,7 +19,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app.governance import accounts, admins, analytics, backup, budgets, pricing_staging, providers, security, users
+from app.governance import (
+    accounts,
+    admins,
+    analytics,
+    backup,
+    budgets,
+    pricing_staging,
+    pricing_versions,
+    providers,
+    security,
+    users,
+)
 from app.governance.users import GovernanceError
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -571,6 +582,21 @@ def cancel_price(item_id: int, body: PriceCancelIn, admin: dict = Depends(curren
 @protected.post("/prices/{item_id}/keep")
 def keep_price(item_id: int, admin: dict = Depends(current_admin)):
     return _decide_price(lambda: pricing_staging.keep_using(item_id, admin["username"]))
+
+
+PRICE_CHANGE_LIMIT = 1000
+
+
+@protected.get("/price-history")
+def price_history():
+    """Read only: every price change, newest first."""
+    def price(version):
+        return None if version is None else {"source": version["source"], **_price_pair(version)}
+
+    changes = pricing_versions.price_changes()
+    return {"total": len(changes), "changes": [
+        {"at": c["at"].isoformat(), "provider": c["provider_id"], "model": c["model_name"],
+         "old": price(c["old"]), "new": price(c["new"]), "by": c["by"]} for c in changes[:PRICE_CHANGE_LIMIT]]}
 
 
 # (part of the gateway's explanation, what the list shows)

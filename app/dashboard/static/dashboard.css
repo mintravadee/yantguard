@@ -255,6 +255,13 @@ form .tick { margin: 14px 0 0; }
 textarea { resize: vertical; }
 .to-end { margin-left: auto; }
 .card-head h2 { margin: 0; }
+.scroll { overflow-x: auto; }
+.scroll td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.scroll td:nth-child(2) { min-width: 170px; white-space: normal; overflow-wrap: anywhere; }
+.scroll td small { display: block; color: var(--muted); font-size: 12.5px; }
+th button { padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+th[aria-sort="ascending"] button::after { content: " \2191"; }
+th[aria-sort="descending"] button::after { content: " \2193"; }
 .price-line { display: block; color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; }
 dialog.wide { width: 520px; }
 #rule-ready-box { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--text-2); }
@@ -288,7 +295,7 @@ dialog.wide { width: 520px; }
   .budget { grid-template-columns: minmax(70px, 1fr) minmax(50px, 1fr) 64px 72px; }
   .budget .amount { grid-column: 1 / -2; grid-row: 2; text-align: left; }
   .budget button { grid-column: -2; grid-row: 2; }
-  #tab-people > div, #tab-providers > div, #tab-security > div, #tab-usage > div, #tab-log > div, #tab-settings > div { overflow-x: auto; }
+  #tab-people > div, #tab-providers > div, #tab-security > div, #tab-usage > div, #tab-log > div, #tab-prices > div, #tab-settings > div { overflow-x: auto; }
 }
 
 /* ---- lists */

@@ -19,6 +19,7 @@
     <p class="nav-group">Manage</p>
     <button type="button" data-tab="people"><span data-icon="people"></span> People <span id="badge-people" class="badge" hidden></span></button>
     <button type="button" data-tab="providers"><span data-icon="providers"></span> Providers <span id="badge-providers" class="badge" hidden></span></button>
+    <button type="button" data-tab="prices"><span data-icon="history"></span> Price history</button>
     <button type="button" data-tab="settings"><span data-icon="settings"></span> Settings</button>
   </nav>
   <div class="account" id="account">
@@ -182,8 +183,17 @@
     </section>
     <section class="card">
       <div class="card-head"><h2>Model prices</h2><span id="price-synced" class="muted to-end"></span><button id="sync-prices" type="button">Sync prices</button></div>
-      <p class="muted note">Compares your prices with LiteLLM's public list. The list is not official, and no price changes until you approve it.</p>
+      <p class="muted note">Compares your prices with LiteLLM's public list. The list is not official, and no price changes until you choose a synced price.</p>
       <div id="m-prices"></div>
+    </section>
+  </section>
+
+  <section id="tab-prices" class="tab" hidden>
+    <section class="card">
+      <div class="card-head"><p class="muted note">Every price change, newest first. Prices are USD per 1M tokens.</p>
+        <div class="log-filters"><input id="history-search" type="search" placeholder="Search" aria-label="Search price history" maxlength="80"></div>
+      </div>
+      <div id="price-history"></div>
     </section>
   </section>
 

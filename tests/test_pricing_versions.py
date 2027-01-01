@@ -261,3 +261,78 @@ def test_provider_save_preserves_exact_decimal_and_actor():
     with get_conn() as conn:
         stored = conn.execute("SELECT price_in FROM providers WHERE name='local'").fetchone()
     assert stored["price_in"] == "1.123456789012345678901"
+
+
+# ---------------------------------------------------------------- price history
+def changes(model="test-model"):
+    """(old, new, source of the new one, by) for each change of one model, newest first."""
+    def rates(price):
+        return None if price is None else (str(price["input_price"]), str(price["output_price"]))
+    return [(rates(c["old"]), rates(c["new"]), c["new"] and c["new"]["source"], c["by"])
+            for c in versions.price_changes() if c["model_name"] == model]
+
+
+def test_price_changes_show_old_and_new_newest_first():
+    create(input_price="1", output_price="2", created_by="boss")
+    create(input_price="0", output_price="0.50", effective_from=LATER, created_by="second", source="reference")
+    create(model_name="other-model", input_price="7", output_price="7", effective_from=LATER + timedelta(days=1))
+    create(provider_id="other-provider", input_price="9", output_price="9", effective_from=LATER + timedelta(days=2))
+    found = versions.price_changes()
+    assert [c["at"] for c in found] == [LATER + timedelta(days=2), LATER + timedelta(days=1), LATER, START]
+    assert [c["provider_id"] for c in found] == ["other-provider", "test-provider", "test-provider", "test-provider"]
+    assert changes() == [(None, ("9", "9"), "manual", None), (("1", "2"), ("0", "0.50"), "reference", "second"),
+                         (None, ("1", "2"), "manual", "boss")]
+    assert changes("other-model") == [(None, ("7", "7"), "manual", None)]
+
+
+def test_the_old_price_never_comes_from_another_provider():
+    create(provider_id="provider-a", input_price="1", effective_to=LATER)
+    create(provider_id="provider-b", input_price="5", effective_from=LATER)
+    assert sorted(changes(), key=str) == sorted([
+        (None, ("1", "2"), "manual", None), (("1", "2"), None, None, None), (None, ("5", "2"), "manual", None)], key=str)
+
+
+def test_starting_prices_are_not_changes_but_are_shown_as_the_old_price():
+    init_db()
+    assert versions.price_changes() == []
+    versions.create_version("gemini", "gemini-3.5-flash-lite", "1", "1", effective_from=versions.now(), created_by="boss")
+    (old, new, _, by), = changes("gemini-3.5-flash-lite")
+    assert old is not None and (new, by) == (("1", "1"), "boss")
+
+
+def test_a_price_that_ends_is_a_change_to_no_price():
+    gap = LATER + timedelta(days=10)
+    create(input_price="1", effective_to=LATER, created_by="boss")
+    create(input_price="3", effective_from=gap, created_by="boss")
+    found = versions.price_changes()
+    assert [c["at"] for c in found] == [gap, LATER, START]
+    assert changes() == [(None, ("3", "2"), "manual", "boss"), (("1", "2"), None, None, None), (None, ("1", "2"), "manual", "boss")]
+
+
+def test_a_price_that_has_ended_without_another_one_is_listed():
+    create(input_price="1", effective_to=LATER)
+    create(model_name="other-model", input_price="5", effective_to=datetime(2999, 1, 1, tzinfo=timezone.utc))
+    assert changes() == [(("1", "2"), None, None, None), (None, ("1", "2"), "manual", None)]
+    assert changes("other-model") == [(None, ("5", "2"), "manual", None)]   # it has not ended yet
+
+
+def test_a_scheduled_price_is_not_listed_before_it_starts():
+    create(input_price="1")
+    versions.schedule_version("test-provider", "test-model", "5", "5", effective_from=datetime(2999, 1, 1, tzinfo=timezone.utc))
+    assert [new for _, new, *_ in changes()] == [("1", "2")]
+
+
+def test_clearing_an_own_price_is_one_change_back_to_the_built_in_price(clean):
+    providers.save_provider("gemini", model="gemini-3.5-flash-lite", api_key="fake-key-1", price_in="1", price_out="1", created_by="boss")
+    providers.save_provider("gemini", model="gemini-3.5-flash-lite")
+    newest, first = changes("gemini-3.5-flash-lite")
+    assert newest[0] == ("1", "1") and newest[2] == "fallback" and first[2] == "manual"
+
+
+def test_history_names_who_cancelled_a_synced_price():
+    price = create(input_price="1", effective_to=LATER, source="reference")
+    with get_conn() as conn:
+        conn.execute("INSERT INTO pricing_syncs (id, source_url, downloaded_at, created_by) VALUES (1, 'test', ?, 'boss')", (versions.timestamp(START),))
+        conn.execute("""INSERT INTO pricing_sync_items (sync_id, provider_id, model_name, input_price, output_price, status, decided_by, decided_at)
+                        VALUES (1, ?, ?, '1', '2', 'rejected', 'second', ?)""", (price["provider_id"], price["model_name"], versions.timestamp(LATER)))
+    assert changes()[0] == (("1", "2"), None, None, "second")

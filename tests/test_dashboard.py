@@ -5,6 +5,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
+from app.dashboard import routes
 from app.governance import accounts, admins, budgets, pricing_litellm, pricing_staging, providers, security, users
 from app.governance import pricing_versions as versions
 from app.governance.db import log_request
@@ -77,7 +78,7 @@ def test_dashboard_is_not_listed_in_api_docs():
 def test_dashboard_page_has_the_sidebar_pages_and_the_ids_the_script_needs(client):
     html = client.get("/dashboard").text
     js = client.get("/dashboard/static/dashboard.js").text
-    for page in ("overview", "usage", "security", "log", "people", "providers", "settings"):
+    for page in ("overview", "usage", "security", "log", "people", "providers", "prices", "settings"):
         assert f'data-tab="{page}"' in html and f'id="tab-{page}"' in html
     # every element the script looks up by id must exist in the page
     ids = set(re.findall(r'id="([^"]+)"', html))
@@ -410,6 +411,49 @@ def test_cancel_goes_back_to_the_own_price(client, price_file):
     assert synced(client)["state"] == "admin_price" and admin_actions(client).count("cancelled synced price") == 1
 
 
+def test_price_history_shows_each_change_once_and_cannot_be_edited(client, price_file):
+    url = "/dashboard/api/price-history"
+    assert TestClient(app, client=("127.0.0.1", 50001)).get(url).status_code == 401
+    assert client.get(url).json() == {"total": 0, "changes": []}   # the built-in prices of a new install are not changes
+    providers.save_provider("gemini", model="test-model", price_in="0.30", price_out="3", created_by="boss")
+    price_file("test-model", 1, 2)
+    client.post(f"{PRICES}/sync")
+    item = synced(client)
+    client.post(f"{PRICES}/{item['id']}/approve", json={"live_version_id": item["live"]["version_id"], "replace_admin_price": True})
+    page = client.get(url).json()
+    newest, first = page["changes"]
+    own = {"source": "manual", "in": "0.30", "out": "3"}
+    assert page["total"] == 2 and (first["old"], first["new"], first["by"]) == (None, own, "boss")
+    assert (newest["provider"], newest["model"], newest["old"], newest["by"]) == ("gemini", "test-model", own, "boss")
+    assert newest["new"] == {"source": "reference", "in": "1", "out": "2"} and newest["at"] > first["at"]
+    for method in ("post", "put", "delete"):
+        assert getattr(client, method)(url).status_code == 405
+
+
+def test_price_history_page_lists_only_the_newest_changes(client, price_file, monkeypatch):
+    monkeypatch.setattr(routes, "PRICE_CHANGE_LIMIT", 2)
+    for price in ("1", "2", "3"):
+        providers.save_provider("gemini", model="test-model", price_in=price, price_out="9", created_by="boss")
+    page = client.get("/dashboard/api/price-history").json()
+    assert page["total"] == 3 and [c["new"]["in"] for c in page["changes"]] == ["3", "2"]
+
+
+def test_price_history_has_its_own_page(client):
+    html = client.get("/dashboard").text
+    js = client.get("/dashboard/static/dashboard.js").text
+    page = html[html.index('id="tab-prices"'):html.index('id="tab-settings"')]
+    assert 'id="history-search"' in page and "<button" not in page and html.index('data-tab="providers"') < html.index('data-tab="prices"')
+    assert 'if (name === "prices") loadPriceHistory();' in script_part(js, "function showTab(", "\n}\n")
+    assert "renderPriceHistory()" in script_part(js, "async function loadManage()", "\n}\n")   # the provider names arrive there
+    columns = script_part(js, "const HISTORY = [", "];\n")
+    assert re.findall(r'^  \["([^"]+)"', columns, re.M) == ["When", "Model", "Old price", "New price", "Type", "By"]
+    kinds = script_part(js, "const priceType", ";\n")
+    assert all(kind in kinds for kind in ('"Your price"', '"Synced price"', '"Built-in price"'))
+    drawn = script_part(js, "function renderPriceHistory(", "\n}\n")
+    assert "aria-sort" in drawn and '"Show more"' in drawn and "toLowerCase().includes(q)" in drawn
+    assert "post(" not in drawn
+
+
 def test_a_failed_sync_says_why_and_keeps_the_last_list(client, price_file, monkeypatch):
     price_file("test-model", 3, 4)
     client.post(f"{PRICES}/sync")
@@ -433,7 +477,7 @@ def test_model_prices_are_on_the_providers_page_and_load_with_it(client):
     js = client.get("/dashboard/static/dashboard.js").text
     page = html[html.index('id="tab-providers"'):html.index('id="tab-settings"')]
     assert page.index('id="m-providers"') < page.index('id="sync-prices"') < page.index('id="m-prices"')
-    assert "not official" in page and "until you approve it" in page
+    assert "not official" in page and "until you choose a synced price" in page
     loading = script_part(js, "async function loadManage()", "\n}\n")
     assert "/dashboard/api/prices" in loading and "renderPrices()" in loading
     assert "prices.ok ?" in loading   # a problem with the prices must not empty the other lists

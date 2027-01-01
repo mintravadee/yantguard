@@ -63,6 +63,7 @@ const ICONS = {
   leave: "M10 4H4v16h6 M15 8l4 4-4 4 M19 12H9",
   up: "M6 15l6-6 6 6",
   request: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M3 20v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v1 M19 8v6 M16 11h6",
+  history: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2",
   warning: "M12 4 2.8 20h18.4z M12 10v4 M12 17v.01",
   moon: "M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z",
   next: "M9 5l7 7-7 7",
@@ -763,8 +764,8 @@ async function load() {
     err.textContent = "Could not load the numbers: " + e.message; err.hidden = false;
   }
 }
-const TITLES = { overview: "Overview", usage: "Usage", security: "Security", log: "Request log", people: "People", providers: "Providers", settings: "Settings" };
-const MANAGE_PAGES = ["people", "providers", "settings"];
+const TITLES = { overview: "Overview", usage: "Usage", security: "Security", log: "Request log", people: "People", providers: "Providers", prices: "Price history", settings: "Settings" };
+const MANAGE_PAGES = ["people", "providers", "prices", "settings"];
 let currentTab = "overview";
 function showTab(name) {
   currentTab = name;
@@ -778,6 +779,7 @@ function showTab(name) {
   if (MANAGE_PAGES.includes(name)) loadManage();
   if (name === "settings") loadSettings();
   if (name === "log") loadLog();
+  if (name === "prices") loadPriceHistory();
   if (name === "overview") refreshAll();       // a budget or user may just have been changed on another page
   window.scrollTo(0, 0);
 }
@@ -1231,6 +1233,55 @@ $("sync-prices").addEventListener("click", async (ev) => {
   await act(() => post("/prices/sync"), "Prices synced. Nothing changes until you choose a synced price."); b.disabled = false; b.textContent = words;
 });
 
+// ---- price history: read only
+const HISTORY_ROWS = 25, priceLog = { data: null, column: 0, down: true, shown: HISTORY_ROWS };
+const priceCell = (x) => x ? rates(x) : "No price";
+const priceType = (c) => !c.new ? "-" : OWN_PRICE.includes(c.new.source) ? "Your price" : c.new.source === "reference" ? "Synced price" : "Built-in price";
+const priceOrder = (x) => x ? [Number(x.in), Number(x.out)] : [-1, -1];      // "no price" comes before $0
+const HISTORY = [                                  // title, what the cell shows, what it is sorted by
+  ["When", (c) => when(c.at), (c) => [Date.parse(c.at)]],
+  ["Model", (c) => c.model, (c) => [c.model, providerLabel(c.provider)]],
+  ["Old price", (c) => priceCell(c.old), (c) => priceOrder(c.old)],
+  ["New price", (c) => priceCell(c.new), (c) => priceOrder(c.new)],
+  ["Type", priceType, (c) => [priceType(c)]],
+  ["By", (c) => c.by || "-", (c) => [c.by || ""]],
+];
+function compareKeys(a, b) { for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; } return 0; }
+function historyRow(c) {
+  const row = el("tr");
+  HISTORY.forEach(([title, text]) => { const cell = el("td", {}, text(c)); if (title === "Model") cell.appendChild(el("small", {}, providerLabel(c.provider))); row.appendChild(cell); });
+  return row;
+}
+function renderPriceHistory() {
+  const box = $("price-history"), d = priceLog.data, q = $("history-search").value.trim().toLowerCase(); if (!d) return;
+  box.replaceChildren(); $("history-search").hidden = !d.changes.length;
+  if (!d.changes.length) { box.appendChild(emptyState("No price has been changed yet.")); return; }
+  const key = HISTORY[priceLog.column][2], way = priceLog.down ? -1 : 1;
+  const found = d.changes.filter((c) => [c.model, providerLabel(c.provider), priceType(c), c.by || ""].some((x) => x.toLowerCase().includes(q)))
+    .sort((a, b) => way * compareKeys(key(a), key(b)) || Date.parse(b.at) - Date.parse(a.at));
+  if (!found.length) { box.appendChild(emptyAction("Nothing matches.", "Clear", () => { $("history-search").value = ""; renderPriceHistory(); })); return; }
+  const scroll = el("div", { class: "scroll" }), table = el("table"), head = el("tr"), body = el("tbody"), thead = el("thead");
+  HISTORY.forEach(([title], i) => {
+    const cell = el("th", { scope: "col", "aria-sort": i !== priceLog.column ? "none" : priceLog.down ? "descending" : "ascending" }), sort = el("button", { type: "button" }, title);
+    sort.addEventListener("click", () => { priceLog.down = i === priceLog.column ? !priceLog.down : i === 0; priceLog.column = i; renderPriceHistory(); $("price-history").querySelectorAll("th button")[i].focus(); });
+    cell.appendChild(sort); head.appendChild(cell);
+  });
+  body.append(...found.slice(0, priceLog.shown).map(historyRow)); thead.appendChild(head); table.append(thead, body); scroll.appendChild(table); box.appendChild(scroll);
+  const more = el("div", { class: "more" }), left = found.length - priceLog.shown;
+  if (left > 0) more.appendChild(button("Show more", () => { priceLog.shown += HISTORY_ROWS; renderPriceHistory(); }));
+  more.appendChild(el("span", { class: "muted" }, int(Math.min(found.length, priceLog.shown)) + " of " + plural(found.length, "change") + (d.total > d.changes.length ? ". Only the newest " + int(d.changes.length) + " are listed." : "")));
+  box.appendChild(more);
+}
+async function loadPriceHistory() {
+  try {
+    const r = await fetch("/dashboard/api/price-history", { cache: "no-store" });
+    if (r.status === 401) { location.replace("/dashboard/login"); return; }
+    if (!r.ok) throw new Error("The server answered HTTP " + r.status + ".");
+    priceLog.data = await r.json(); renderPriceHistory();
+  } catch (e) { notify("Could not load the price history: " + e.message, false); }
+}
+$("history-search").addEventListener("input", () => { priceLog.shown = HISTORY_ROWS; renderPriceHistory(); });
+
 async function loadManage() {
   try {
     const r = await fetch("/dashboard/api/manage", { cache: "no-store" });
@@ -1240,7 +1291,7 @@ async function loadManage() {
     const pr = (await (await fetch("/dashboard/api/providers", { cache: "no-store" })).json()).providers;
     const prices = await fetch("/dashboard/api/prices", { cache: "no-store" });
     manageData = d; providerData = pr; priceData = prices.ok ? await prices.json() : null;
-    renderDepartments(d); renderSignups(d); renderUsers(d); renderProviders(pr); renderPrices();
+    renderDepartments(d); renderSignups(d); renderUsers(d); renderProviders(pr); renderPrices(); renderPriceHistory();
     renderTodo(); if (summaryData) renderModels(summaryData.by_model);      // now the provider names are known
     renderAdminActivity(d.actions);
   } catch (e) { notify("Could not load the management data: " + e.message, false); }

@@ -3,11 +3,16 @@
 Intervals are UTC and half-open [effective_from, effective_to). SQLite TEXT
 preserves decimal digits. BEGIN IMMEDIATE serializes version allocation/writes.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from app.governance.db import get_conn, init_db
 from app.governance.users import GovernanceError
+
+# Prices that were there before versions existed start here (pricing_migration). They are not changes.
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+# Ending a price and starting the next one in the same save is one change, not "no price" in between.
+SAME_CHANGE = timedelta(seconds=1)
 
 
 class PriceNotFound(LookupError):
@@ -77,6 +82,44 @@ def list_versions(provider_id, model_name):
                ORDER BY version DESC""", identity(provider_id, model_name),
         ).fetchall()
     return [decode(row) for row in rows]
+
+
+def price_changes():
+    """Every price change so far, newest first. Each has at, provider_id, model_name, old, new and by.
+
+    old and new are price versions, or None for no price. by is None when nobody was recorded: for imported
+    files, and when an administrator cleared a price without another one taking its place.
+    """
+    init_db()
+    with get_conn() as conn:
+        rows = [decode(row) for row in conn.execute(
+            """SELECT * FROM model_pricing_versions WHERE effective_from<=?
+               ORDER BY provider_id, model_name, effective_from""", (timestamp(now()),))]
+        cancelled = {(row["provider_id"], row["model_name"], row["decided_at"]): row["decided_by"] for row in conn.execute(
+            "SELECT * FROM pricing_sync_items WHERE status='rejected'")}
+    changes, instant = [], now()
+
+    def add(at, old, new, by):
+        source = new or old
+        changes.append({"at": at, "provider_id": source["provider_id"], "model_name": source["model_name"],
+                        "old": old, "new": new, "by": by})
+
+    for before, price in zip([None, *rows], rows, strict=False):
+        if before and (before["provider_id"], before["model_name"]) != (price["provider_id"], price["model_name"]):
+            before = None
+        if before and price["effective_from"] - before["effective_to"] > SAME_CHANGE:
+            before = None
+        if price["effective_from"] > EPOCH:
+            add(price["effective_from"], before, price, price["created_by"])
+    for price, after in zip(rows, [*rows[1:], None], strict=True):
+        ended = price["effective_to"]
+        if ended is None or ended > instant:
+            continue
+        key = (price["provider_id"], price["model_name"])
+        if after and (after["provider_id"], after["model_name"]) == key and after["effective_from"] - ended <= SAME_CHANGE:
+            continue
+        add(ended, price, None, cancelled.get((*key, timestamp(ended))))
+    return sorted(changes, key=lambda change: change["at"], reverse=True)
 
 
 def insert_version(conn, provider_id, model_name, input_price, output_price, *,
