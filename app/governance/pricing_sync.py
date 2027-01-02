@@ -15,7 +15,12 @@ from app.governance.pricing_versions import amount, identity
 from app.governance.users import GovernanceError
 
 TOKEN_TYPES = ("input", "output")
-DEFAULT_THRESHOLD_PERCENT = Decimal("50")
+DEFAULT_THRESHOLD_PERCENT = Decimal("0")   # every change is flagged
+# The size of a change is how many times higher or lower the new price is, so a rise to 2 times (+100%)
+# and a drop to half (-50%) have the same size. Below MEDIUM_FROM is small, and the rest is large.
+MEDIUM_FROM = Decimal("1.25")   # +25% / -20%: can take a budget at its 80% warning to 100%
+MEDIUM_TO = Decimal("2")        # +100% / -50%: the largest planned rise noted in pricing_defaults
+EXTREME_FROM = Decimal("10")    # +900% / -90%: may be a wrong unit or a moved decimal point
 # Downloads are untrusted. This limit keeps the arithmetic below exact and cheap.
 MAX_DIGITS = 30
 
@@ -40,6 +45,7 @@ class PriceComparison:
     status: str  # new, changed, removed (missing from the download) or unchanged
     change_percent: Decimal | None  # for display; None when there is no percentage to show
     exceeds_threshold: bool
+    level: str | None  # small, medium, large or extreme; None when nothing changed
 
 
 def _exact(value):
@@ -96,8 +102,20 @@ def validate_prices(rows, providers):
     return prices
 
 
+def _level(old, new):
+    """Return the size of a change. A change from or to 0 has no factor, so it is extreme."""
+    low, high = sorted((old, new))
+    with localcontext() as ctx:
+        ctx.prec = MAX_DIGITS * 8
+        if high >= low * EXTREME_FROM:
+            return "extreme"
+        if high > low * MEDIUM_TO:
+            return "large"
+        return "medium" if high >= low * MEDIUM_FROM else "small"
+
+
 def _compare(key, token_type, old, new, threshold):
-    status, percent, exceeds = "unchanged", None, False
+    status, percent, exceeds, level = "unchanged", None, False, None
     if old is None:
         status = "new"
     elif new is None:
@@ -105,7 +123,7 @@ def _compare(key, token_type, old, new, threshold):
     elif old == new:
         percent = Decimal(0)
     else:
-        status = "changed"
+        status, level = "changed", _level(old, new)
         # No percentage exists for a change from 0, so it is always flagged.
         exceeds = old == 0
         if old != 0:
@@ -115,7 +133,7 @@ def _compare(key, token_type, old, new, threshold):
                 # Multiplying instead of dividing keeps the boundary exact.
                 exceeds = abs(scaled) > old * threshold
             percent = scaled / old
-    return PriceComparison(*key, token_type, old, new, status, percent, exceeds)
+    return PriceComparison(*key, token_type, old, new, status, percent, exceeds, level)
 
 
 def compare_prices(current, retrieved, *, threshold_percent=DEFAULT_THRESHOLD_PERCENT):

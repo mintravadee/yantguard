@@ -263,6 +263,12 @@ th button { padding: 0; border: 0; background: none; color: inherit; font: inher
 th[aria-sort="ascending"] button::after { content: " \2191"; }
 th[aria-sort="descending"] button::after { content: " \2193"; }
 .price-line { display: block; color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+/* The same solid colours in light and dark mode, so the text on them stays readable. */
+.price-change { display: inline-block; padding: 0 7px; border-radius: 9px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.price-change.small { background: #1b7a3d; color: #fff; }
+.price-change.medium { background: #f5cf3d; color: #1a1a19; }
+.price-change.large { background: #f0882d; color: #1a1a19; }
+.price-change.extreme { background: #c4291f; color: #fff; }
 dialog.wide { width: 520px; }
 #rule-ready-box { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--text-2); }
 #rule-ready-box summary { cursor: pointer; }

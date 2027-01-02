@@ -99,8 +99,8 @@ def test_statuses():
              for (name, token_type), item in result.items() if token_type == "input"}
     assert facts == {
         "same": ("unchanged", 0, False),
-        "up": ("changed", 20, False),
-        "half": ("changed", -50, False),
+        "up": ("changed", 20, True),
+        "half": ("changed", -50, True),
         "fresh": ("new", None, False),
         "gone": ("removed", None, False),
     }
@@ -121,13 +121,44 @@ def test_input_and_output_are_compared_separately():
     ("0.5", False), ("0.49999999999999999999999999999", True),
 ])
 def test_only_changes_above_the_threshold_are_flagged(new, flagged):
-    assert input_change("1", new).exceeds_threshold is flagged
+    assert input_change("1", new, threshold_percent=50).exceeds_threshold is flagged
 
 
 def test_threshold_is_exact_when_the_percentage_repeats():
-    assert input_change("3", "4.5").exceeds_threshold is False
+    assert input_change("3", "4.5", threshold_percent=50).exceeds_threshold is False
     assert input_change("3", "4", threshold_percent="33.33333333333333333333333333").exceeds_threshold is True
     assert input_change("3", "4", threshold_percent="33.33333333333333333333333334").exceeds_threshold is False
+
+
+@pytest.mark.parametrize("new, flagged", [
+    ("1", False), ("1.00", False), ("1.00000000000000000000000000001", True), ("0.99999999999999999999999999999", True),
+])
+def test_every_change_is_flagged_by_default(new, flagged):
+    assert input_change("1", new).exceeds_threshold is flagged
+
+
+@pytest.mark.parametrize("old, new, level", [
+    # A rise: below +25%, up to +100%, below +900%, and from +900%.
+    ("1", "1.00000000000000000000000000001", "small"), ("1", "1.24999999999999999999999999999", "small"),
+    ("1", "1.25", "medium"), ("1", "2", "medium"),
+    ("1", "2.00000000000000000000000000001", "large"), ("1", "9.99999999999999999999999999999", "large"),
+    ("1", "10", "extreme"), ("1", "1000", "extreme"),
+    # A drop by the same factor: below -20%, up to -50%, below -90%, and from -90%.
+    ("1", "0.99999999999999999999999999999", "small"), ("1", "0.80000000000000000000000000001", "small"),
+    ("1", "0.8", "medium"), ("1", "0.5", "medium"),
+    ("1", "0.49999999999999999999999999999", "large"), ("1", "0.10000000000000000000000000001", "large"),
+    ("1", "0.1", "extreme"), ("1", "0", "extreme"),
+    # No factor exists for a change from 0, so it gets the strongest level.
+    ("0", "1", "extreme"),
+    ("1", "1.00", None), ("0", "0", None),
+])
+def test_each_change_has_a_level_for_its_size(old, new, level):
+    assert input_change(old, new).level == level
+
+
+def test_a_price_on_one_side_only_has_no_level():
+    result = compare([row("gone")], [row("fresh")])
+    assert {item.level for item in result.values()} == {None}
 
 
 def test_threshold_is_configurable():

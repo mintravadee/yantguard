@@ -1171,12 +1171,16 @@ async function decidePrice(item, what, body, done) {
   if (!await act(() => post("/prices/" + item.id + "/" + what, body), done)) await loadManage();       // show what is true now
 }
 const sourceNote = (x) => OWN_PRICE.includes(x.source) ? " (your price)" : x.source === "fallback" ? BUILT_IN_NOTE : "";
+function changeTag(c, side) {                      // the colour is the size of the change, the sign is its direction
+  const text = c.percent == null ? "from $0" : /^[+-]0\.0$/.test(c.percent) ? c.percent[0] + "<0.1%" : c.percent + "%";
+  return el("span", { class: "price-change " + c.level }, text + " " + side);
+}
 function priceButtons(p, item, words) {            // use the synced price, or cancel it and go back
   const own = item.state === "admin_price", waiting = item.state === "waiting", synced = !!item.live && item.live.source === "reference";
   const next = { in: item.changes.input.new, out: item.changes.output.new }, shown = item.live ? item.live.version_id : null, buttons = [];
   if (waiting) {                                   // an own price is never compared on the page
     const line = el("span", { class: "price-line" }, "New " + rates(next));
-    if (item.changes.input.flagged || item.changes.output.flagged) line.appendChild(el("strong", { class: "status-exceeded" }, " Over 50%"));
+    for (const [kind, side] of [["input", "in"], ["output", "out"]]) if (item.changes[kind].flagged) line.append(" ", changeTag(item.changes[kind], side));
     words.appendChild(line);
   }
   if (item.long_prompt && (waiting || synced)) words.appendChild(el("span", { class: "price-line" }, "Long prompts cost more than this."));

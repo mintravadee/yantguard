@@ -40,10 +40,19 @@ One line per request, newest first and grouped by day: time, user, result, cost.
 - One line for each provider: the model it uses and the price in use per 1M tokens. **See other models** opens LiteLLM's public model list in a new tab.
 - **Sync prices** downloads LiteLLM's public price list and compares it with the prices in use. The list is not official, and nothing changes until an admin chooses a synced price.
 - **Apply LiteLLM price** is on every line that has a price in the list. **Stop using LiteLLM price** goes back to the price used before, and says first which price that is. An own price that was removed does not come back: the built-in price is used, and a model without one is blocked until an admin sets a price.
-- When a built-in or synced price differs from the list, the line also shows the new price, and **Reject** keeps the old one. A change above 50% is marked "Over 50%". After Reject or Cancel the synced price can still be chosen without another sync.
+- When a built-in or synced price differs from the list, the line also shows the new price, and **Reject** keeps the old one. Every change shows its percentage for input and output. The sign says whether the price goes up or down, and the colour says how large the change is (table below). After Reject or Cancel the synced price can still be chosen without another sync.
 - A built-in price is marked "(built-in price, may be outdated)", here and in the provider's details. It is used when a model has no own or synced price, also after an admin removed theirs.
 - A price an admin entered is marked "(your price)". A sync never replaces, flags or compares it. The synced price is only shown in the confirmation after **Apply LiteLLM price**.
 - When the list does not have the model, or has no usable price for it (0, incomplete or conflicting), the line says so. **Keep using** warns first, keeps the price and reminds again after 30 days. **Change model or price** opens the provider's window. A model without any price stays blocked.
+- Colours of a price change. They help to choose what to check first and do not say that a price is right:
+
+  | Colour | Price goes up | Price goes down | Why the limit is there |
+  | --- | --- | --- | --- |
+  | Green | below 25% | below 20% | With the same usage, a department below its 80% budget warning stays within its budget. |
+  | Yellow | 25% to 100% | 20% to 50% | A rise of 25% can take a department at the 80% warning to 100%. |
+  | Orange | above 100%, below 900% | above 50%, below 90% | More than 2 times higher or lower. |
+  | Red | 900% or more | 90% or more | 10 times or more. It may be a wrong unit or a moved decimal point. |
+
 - Needs attention lists new prices waiting for review, models missing from the list, and a last sync older than 30 days. It only looks at the models in use.
 - Every sync, approval, rejection, cancellation and "Keep using" is in the admin activity. API: `GET /dashboard/api/prices`, and `POST` to `/prices/sync`, `/prices/{id}/approve`, `/prices/{id}/reject`, `/prices/{id}/cancel` and `/prices/{id}/keep`.
 

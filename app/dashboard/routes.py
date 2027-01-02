@@ -528,6 +528,7 @@ def _price_pair(row) -> dict:
 def _price_item(item) -> dict:
     changes = {c.token_type: {"current": None if c.current is None else format(c.current, "f"),
                               "new": format(c.retrieved, "f"), "status": c.status, "flagged": c.exceeds_threshold,
+                              "level": c.level,
                               "percent": None if c.change_percent is None else f"{c.change_percent:+.1f}"}
                for c in item.comparisons}
     live = None if item.live is None else {

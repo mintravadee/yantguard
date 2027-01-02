@@ -343,8 +343,8 @@ def test_sync_review_and_approve_a_price(client, price_file):
     item = synced(client)
     assert (item["state"], item["in_use"], item["live"]["in"], item["live"]["source"]) == ("waiting", True, "0.75", "fallback")
     assert item["changes"] == {
-        "input": {"current": "0.75", "new": "1.5", "status": "changed", "flagged": True, "percent": "+100.0"},
-        "output": {"current": "4", "new": "4", "status": "unchanged", "flagged": False, "percent": "+0.0"}}
+        "input": {"current": "0.75", "new": "1.5", "status": "changed", "flagged": True, "level": "medium", "percent": "+100.0"},
+        "output": {"current": "4", "new": "4", "status": "unchanged", "flagged": False, "level": None, "percent": "+0.0"}}
 
     answer = {"live_version_id": item["live"]["version_id"]}
     assert client.post(f"{PRICES}/{item['id']}/approve", json=answer).status_code == 200
@@ -542,6 +542,27 @@ def test_an_own_price_is_shown_without_the_synced_one(client):
     assert '"New " + rates(next)' in compared and "flagged" in compared
     assert controls.count("flagged") == compared.count("flagged")   # only a price waiting for review is compared
     assert 'waiting = item.state === "waiting"' in controls and '"Sync "' not in js
+
+
+def test_a_changed_price_shows_its_percentage_in_a_colour_for_its_size(client):
+    js, css = (client.get(f"/dashboard/static/dashboard.{kind}").text for kind in ("js", "css"))
+    compared = script_part(script_part(js, "function priceButtons(", "\n}\n"), "if (waiting) {", "\n  }\n")
+    assert '[["input", "in"], ["output", "out"]]' in compared and "changeTag(item.changes[kind], side)" in compared
+    tag = script_part(js, "function changeTag(", "\n}\n")
+    assert '"price-change " + c.level' in tag and 'c.percent + "%"' in tag
+    assert 'c.percent[0] + "<0.1%"' in tag          # a change that rounds to 0.0 is still shown, with its sign
+    assert "Over 50%" not in js
+    for level in ("small", "medium", "large", "extreme"):
+        assert f".price-change.{level} {{" in css
+
+
+def test_a_very_small_change_keeps_its_sign(client, price_file):
+    versions.create_version("gemini", "test-model", "1", "1", effective_from=versions.now(), source="fallback")
+    price_file("test-model", 1.0001, 0.9999)
+    client.post(f"{PRICES}/sync")
+    changes = synced(client)["changes"]
+    assert [(changes[kind]["percent"], changes[kind]["level"]) for kind in ("input", "output")] == [
+        ("+0.0", "small"), ("-0.0", "small")]
 
 
 def test_own_price_sources_match_the_server(client):
