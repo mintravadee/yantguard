@@ -547,6 +547,14 @@ def test_own_price_sources_match_the_server(client):
     assert set(re.findall(r'"(\w+)"', script_part(js, "OWN_PRICE = [", "]"))) == pricing_staging.ADMIN_SOURCES
 
 
+def test_changing_a_key_sends_an_own_price_back_so_it_is_not_cleared(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    saving = script_part(js, '$("form-provider-edit").addEventListener("submit"', "\n});\n")
+    untouched = script_part(saving, "const untouched = ", ";\n")
+    assert "!OWN_PRICE.includes(p.price_source)" in untouched          # the same list as the server, see the test above
+    assert "price_in: untouched ? null : priceIn" in saving
+
+
 def test_a_model_missing_from_the_price_list_offers_two_choices(client):
     js = client.get("/dashboard/static/dashboard.js").text
     row = script_part(js, "function missingPrice(", "\n}\n")

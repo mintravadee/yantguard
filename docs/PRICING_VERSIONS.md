@@ -55,36 +55,17 @@ preserves the prices at rollback time. Prices written directly through the new
 service have no equivalent in the old provider columns. Retain a database backup
 when deploying or reverting the migration.
 
-## File imports
+## Entering prices
 
-Use provider-scoped entries in `data/prices.json`. For example, these illustrative
-rates belong to independent test providers.
-
-```json
-{
-  "test-provider-a": {"test-model": ["1.00", "2.00"]},
-  "test-provider-b": {"test-model": ["3.00", "4.00"]}
-}
-```
-
-Use decimal strings to preserve all supplied digits. Import explicitly with
-`app.governance.pricing_imports.import_prices(path)`. The cost adapter also imports
-the local file before lookup, preserving the existing file-edit workflow. Imports
-are atomic and add a `prices_json` version only when rates differ. Import receipts
-make repeated loads idempotent, including after a later dashboard price change.
-An edited file can create a subsequent version. Removing an entry or the file
-keeps already imported history and rates.
-
-Legacy `{model: [input, output]}` entries remain accepted with a warning. They are
-expanded to separate records for Gemini, Groq, and each configured provider.
-Scoped entries take precedence over legacy entries for the same pair. A newly
-configured provider gets its own legacy mapping on the next import. Prefer scoped
-entries to keep changes limited to the intended provider.
+Administrators enter prices in the dashboard. `data/prices.json` is no longer read,
+so a price that was only in that file has to be entered there. Prices imported from
+it earlier stay in use and keep the source `prices_json`. They count as the
+administrator's own prices and can be changed or cleared in the same way.
 
 USD is enforced because current cost and budget callers use USD. The dashboard
 continues accepting numeric rates and presents numeric values. Service callers
-can pass decimal strings or `Decimal` for full precision. Clearing dashboard
-prices closes the current manual rate, preserving history. The last approved
+can pass decimal strings or `Decimal` for full precision. Clearing a price in the
+dashboard closes the administrator's current rate, preserving history. The last approved
 reference price comes back first, unless an administrator cancelled it. Without
 one, native providers resume a built-in fallback only when it belongs to that
 provider and matches the full model name. Otherwise the model remains unpriced.
@@ -116,7 +97,7 @@ an administrator keeps the price of a model the file has no usable price for.
 
 - #16 covers token normalization, cost arithmetic and billing configuration.
 - #17 covers budget policies and pricing-version references in request audit logs.
-- #18 covers retrieved-price staging and approval, described under Synced prices.
-  `data/prices.json` is still imported directly, matching the existing workflow.
+- #18 covers retrieved-price staging and approval, described under Synced prices,
+  and the retirement of `data/prices.json`, described under Entering prices.
 
 Future currency choices and other PM decisions remain open.

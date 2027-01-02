@@ -8,7 +8,6 @@ import pytest
 from app.governance import pricing, pricing_migration, providers
 from app.governance import pricing_versions as versions
 from app.governance.db import SCHEMA, get_conn, init_db
-from app.governance.pricing_imports import import_prices
 from app.governance.users import GovernanceError
 
 START = datetime(2020, 1, 1, tzinfo=timezone.utc)
@@ -122,36 +121,11 @@ def test_migration_rollback_preserves_legacy_rows_and_new_history():
     assert versions.get_price("legacy", "test-model")["input_price"] == 3
 
 
-def test_scoped_import_is_idempotent_and_preserves_manual_changes(tmp_path):
-    create()
-    create(provider_id="second")
-    path = tmp_path / "prices.json"
-    path.write_text('{"test-provider":{"test-model":["7.1234567890123456789", "8"]}}', encoding="utf-8")
-    import_prices(path)
-    import_prices(path)
-    assert len(versions.list_versions("test-provider", "test-model")) == 2
-    assert versions.get_price("test-provider", "test-model")["input_price"] == Decimal("7.1234567890123456789")
-    assert versions.get_price("second", "test-model")["input_price"] == Decimal("1.000000000000000001")
-    versions.create_version("test-provider", "test-model", "5", "6", effective_from=versions.now())
-    import_prices(path)
-    assert versions.get_price("test-provider", "test-model")["input_price"] == 5
-    assert len(versions.list_versions("test-provider", "test-model")) == 3
-
-
-def test_import_same_rate_does_not_create_version(tmp_path):
-    create(input_price="1")
-    path = tmp_path / "prices.json"
-    path.write_text('{"test-provider":{"test-model":[1,2]}}', encoding="utf-8")
-    import_prices(path)
-    assert len(versions.list_versions("test-provider", "test-model")) == 1
-
-
-def test_invalid_import_rolls_back_all_entries(tmp_path):
-    path = tmp_path / "prices.json"
-    path.write_text('{"test-provider":{"valid":[1,2],"invalid":[-1,2]}}', encoding="utf-8")
-    with pytest.raises(GovernanceError):
-        import_prices(path)
-    assert versions.list_versions("test-provider", "valid") == []
+def test_saving_the_same_rate_does_not_create_version():
+    for price_in, price_out in (("1", "2"), ("1", "2"), ("1.0", "2.00")):
+        providers.save_provider("local", base_url="http://localhost/v1", model="test-model",
+                                price_in=price_in, price_out=price_out)
+    assert len(versions.list_versions("local", "test-model")) == 1
 
 
 def test_provider_save_keeps_history_when_model_changes_and_reads_service():
@@ -162,18 +136,6 @@ def test_provider_save_keeps_history_when_model_changes_and_reads_service():
     versions.create_version("local", "other", "5", "6", effective_from=versions.now())
     assert next(row for row in providers.list_providers() if row["name"] == "local")["price_in"] == 5
     assert pricing.calculate_cost("other", 1_000_000, 0, provider="local") == 5
-
-
-def test_legacy_import_mapping_is_explicit(tmp_path, caplog):
-    providers.save_provider("local", base_url="http://localhost/v1", model="test-model")
-    path = tmp_path / "prices.json"
-    path.write_text('{"test-model":[1,2]}', encoding="utf-8")
-    import_prices(path)
-    for provider in ("local", "gemini", "groq"):
-        assert versions.get_price(provider, "test-model")["source"] == "prices_json"
-    assert "Legacy global" in caplog.text
-    with pytest.raises(versions.PriceNotFound):
-        versions.get_price("unconfigured", "test-model")
 
 
 def test_concurrent_creation_allocates_distinct_versions():
@@ -189,18 +151,6 @@ def test_concurrent_creation_allocates_distinct_versions():
     history = versions.list_versions("test-provider", "test-model")
     assert history[2]["effective_to"] == history[1]["effective_from"]
     assert history[1]["effective_to"] == history[0]["effective_from"]
-
-
-def test_changed_import_creates_next_version_and_keeps_previous(tmp_path):
-    path = tmp_path / "prices.json"
-    path.write_text('{"test-provider":{"test-model":[1,2]}}', encoding="utf-8")
-    import_prices(path)
-    path.write_text('{"test-provider":{"test-model":[3,4]}}', encoding="utf-8")
-    import_prices(path)
-    history = versions.list_versions("test-provider", "test-model")
-    assert [row["input_price"] for row in history] == [3, 1]
-    assert history[1]["effective_to"] == history[0]["effective_from"]
-    assert all(row["source"] == "prices_json" for row in history)
 
 
 def test_adjacent_explicit_ranges_and_gap():
@@ -250,6 +200,21 @@ def test_clearing_manual_price_restores_only_exact_fallback(monkeypatch, model):
         with pytest.raises(versions.PriceNotFound):
             versions.get_price("groq", model)
         assert len(history) == 1
+
+
+@pytest.mark.parametrize("built_in", [True, False])
+def test_clearing_a_price_imported_earlier_removes_it(monkeypatch, built_in):
+    if built_in:
+        monkeypatch.setitem(pricing.PRICES, "test-model", (Decimal("1"), Decimal("2")))
+    versions.create_version("groq", "test-model", "3", "4", effective_from=versions.now(), source="prices_json")
+    providers.save_provider("groq", model="test-model", api_key="fake-key")
+    imported = next(v for v in versions.list_versions("groq", "test-model") if v["source"] == "prices_json")
+    assert imported["effective_to"] is not None        # ended, and still in the history
+    if built_in:
+        price = versions.get_price("groq", "test-model")
+        assert (price["source"], price["input_price"]) == ("fallback", 1)
+    else:
+        assert not pricing.has_price("groq", "test-model")
 
 
 def test_provider_save_preserves_exact_decimal_and_actor():

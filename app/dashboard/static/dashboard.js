@@ -1143,7 +1143,7 @@ $("form-provider-edit").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const p = editedProvider, key = $("pe-key").value.trim(), priceIn = priceOrNull("pe-in"), priceOut = priceOrNull("pe-out");
   // A price nobody typed (from the built-in list) stays that way: sending it back would mark it as entered by an admin.
-  const untouched = $("pe-model").value.trim() === p.model && priceIn === p.price_in && priceOut === p.price_out && !["manual", "migration"].includes(p.price_source);
+  const untouched = $("pe-model").value.trim() === p.model && priceIn === p.price_in && priceOut === p.price_out && !OWN_PRICE.includes(p.price_source);
   if (editPart === "key" && !key && p.key_hint) { dialogError($("pe-error"), new Error("Paste the new key.")); return; }
   if (editPart === "model" && priceIn === null && priceOut === null && !await sure("Save " + $("pe-model").value.trim() + " without a price? If it has no approved or built-in price, its requests are blocked until you set one.", "Save without a price")) return;
   try {

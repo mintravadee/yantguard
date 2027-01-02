@@ -8,32 +8,20 @@ That is the figure budgets and the dashboard should use.
 
 Prices are USD per 1 million tokens and are ESTIMATES - check them against
 each provider's pricing page. Rates are read from versioned SQLite storage.
-Dashboard saves and data/prices.json imports create new versions.
+Dashboard saves and approved synced prices create new versions.
 A model that is not in the table gets cost None (unknown), never a made-up 0.
 """
-import logging
 from decimal import localcontext
 
 from app.governance.db import COST_QUANTUM, init_db
 from app.governance.pricing_defaults import PRICES  # noqa: F401 (legacy import compatibility)
-from app.governance.pricing_imports import import_prices
 from app.governance.pricing_versions import PriceNotFound, get_price
-from app.governance.users import GovernanceError
-from app.paths import data_dir
-
-OVERRIDE_FILE = data_dir() / "prices.json"
-logger = logging.getLogger(__name__)
 
 
 def _resolve_price(provider, model, at):
     # Only legacy Python callers omit the provider. Gateway requests supply it.
     provider = provider or ("gemini" if model.startswith("gemini-") else "groq")
     init_db()
-    if OVERRIDE_FILE.exists():
-        try:
-            import_prices(OVERRIDE_FILE)
-        except (ValueError, OSError, GovernanceError) as exc:
-            logger.warning("Could not import prices.json (%s)", type(exc).__name__)
     return get_price(provider, model, at=at)
 
 
@@ -62,7 +50,6 @@ def quote_cost(model, prompt_tokens, completion_tokens, *, provider=None):
     if not model or prompt_tokens is None or completion_tokens is None:
         return None, None
     name = str(model).lower()
-    # Imported rates become effective before capturing the request pricing time.
     try:
         price = _resolve_price(provider, name, None)
     except PriceNotFound:

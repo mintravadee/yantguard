@@ -288,7 +288,7 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
         elif priced_model:
             instant = pricing_versions.timestamp(pricing_versions.now())
             current = pricing_versions.find_price(conn, name, priced_model, instant)
-            if current and current["source"] in {"manual", "migration"}:
+            if current and current["source"] in {"manual", "migration", "prices_json"}:
                 if current["effective_to"] is not None:
                     raise GovernanceError("Resolve scheduled prices before clearing the current price.")
                 conn.execute("UPDATE model_pricing_versions SET effective_to=? WHERE id=?", (instant, current["id"]))
