@@ -1,6 +1,6 @@
 # SPEC.md — YantGuard
 
-Status: DRAFT v0.2.6 — Last reviewed: 2027-01-02
+Status: DRAFT v0.2.5 — Last reviewed: 2027-01-02
 
 Changes to this file are user decisions (Min or Jin, depending on who is the user), as defined in `AGENTS.md` section 1, and go in a `docs/` branch (never mixed with code).
 Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team decisions. AI agents must not decide them; they ask the user, and the team decides.
@@ -41,10 +41,11 @@ Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team
 | --- | --- | --- |
 | Provider-specific model pricing | Partial | Prices are versioned per provider and model. Price lookup still imports provider-scoped entries from `data/prices.json` and copies older global entries to each provider. Section 3.3 describes its retirement. Built-in `PRICES` cover only the `gemini` and `groq` provider IDs, and model-prefix matching is still used when there is no exact match. |
 | Historical request cost preservation | Implemented | `requests.cost_usd` is stored at request time and never recalculated. The rates behind it are kept in `model_pricing_versions`. |
-| Pricing version history and audit references | Partial | Price versions are immutable, and `requests.price_version_id` records the version used (`NULL` for unknown costs and older rows). One version covers both input and output prices, not one per token type. Stored sources (`manual`, `prices_json`, `migration`, `fallback`) do not yet match the status values in section 3.3. |
-| Unknown pricing and invalid token usage handling | Partial | A model with no price is blocked with HTTP `403` before the provider is called. Missing or invalid token counts are recorded as unknown (`NULL`), and so is the cost when the input or output count is missing. Budgets do not count requests with an unknown cost (see PR-14). |
+| Pricing version history and audit references | Partial | Price versions are immutable, and `requests.price_version_id` records the version used (`NULL` for unknown costs, Free tier requests and older rows). One version covers both input and output prices, not one per token type. Stored sources (`manual`, `prices_json`, `migration`, `fallback`) do not yet match the status values in section 3.3. |
+| Unknown pricing and invalid token usage handling | Partial | A metered model with no price is blocked with HTTP `403` before the provider is called. Missing or invalid token counts are recorded as unknown (`NULL`), and so is the cost when the input or output count is missing. Budgets do not count requests with an unknown cost (see PR-14). |
+| Billing mode and Free tier | Implemented | An Admin chooses Metered or Free tier for each configured provider and model. `requests.billing_mode` records the mode of each request (`metered` for older rows and failed requests). Free tier requests keep their reported token counts, have no cost or price version, and are allowed when the budget is used up (PR-11). |
 | Concurrent request budget protection | Best effort (accepted for v1) | The budget check and the request log are not atomic, so requests already in flight can exceed the limit (section 4.1 #9). |
-| Pre-request budget validation | Implemented | `RequestLogMiddleware` checks `budget_status` before calling the provider. It returns HTTP `429` when the budget is used up, and HTTP `503` when the check fails for a department with a budget. |
+| Pre-request budget validation | Implemented | `RequestLogMiddleware` checks `budget_status` before calling the provider. It returns HTTP `429` for metered requests when the budget is used up, and HTTP `503` when the check fails for a department with a budget. |
 
 > [!NOTE]
 > The requirements below describe the **target** system. The current implementation calculates request costs using `Decimal` and stores known costs as SQLite `TEXT` with 12 decimal places. Usage reports and department budgets sum stored amounts before rounding to 4 decimal places for display.
@@ -139,26 +140,29 @@ Rules:
 **PR-10 Explainability.** For any cost figure, the user can see: token counts, the price used, the price status, the price's effective date, and the formula.
 - Acceptance: from a cost line, the user can open a detail view showing those items.
 
-**PR-11 Subscriptions and free tiers.** Flat-rate plans (for example a monthly subscription) and free tiers have no real cost per token.
-- Acceptance: these are shown as usage against quota, or as "no per-token cost", and are never mixed into API token cost totals.
-- [PM DECISION] Does the first version track subscription/quota usage at all, or only API cost?
+**PR-11 Billing mode and Free tier (v1, decision 4.1 #3).**
+- Admins choose **Metered** (default for new and existing providers) or **Free tier** for the configured provider and model in Add provider and Model and price. A missing rate never selects Free tier. Choosing Free tier asks for confirmation, and the admin activity log records the mode each time a provider is saved.
+- Free tier disables both price fields. Switching back before saving retains the entered rates. The provider and model price views identify Free tier. LiteLLM actions are hidden and the server refuses stale pricing decisions for the free model.
+- Record provider-reported tokens and the billing mode used for each successful request. For Free tier show **No per-token cost**, leave the request cost and price version empty, and exclude the request from API costs and department spending. Keep historical charges when the mode changes.
+- Free tier remains available when the department budget is exhausted (PR-14). Access controls, security checks and budget validation errors still apply.
+- Subscription and quota tracking are deferred. Admins must verify the provider plan. The local setting cannot change provider billing.
 
 **PR-12 Missing or stale data warnings.**
 - Acceptance: when a fallback price is used, the UI shows a warning with the price date.
-- Acceptance: when a model has no price, usage is still recorded with token counts, and the cost shows "unknown".
+- Acceptance: for historical metered usage without a price, retain reported token counts and show "unknown". For new requests see PR-11 and PR-14.
 
 **PR-13 Currency.** Decided (section 4.1 #7): USD only in v1. `currency` is stored on every record so it can be extended later.
 
 **PR-14 Budget governance & concurrency.**
-- Preserve existing pre-request budget validation and HTTP `429` blocking when `spent >= limit`.
-- **Unknown pricing / missing usage bypass risk:** Models with no price are blocked before the request is sent. When the provider does not report `usage`, the cost is recorded as unknown, but the budget sum skips it, so that request still adds nothing to the department's spend.
-  - **Unknown pricing enforcement policy (decided, section 4.1 #8):** block requests to any model that has no price, in every department. An unknown cost is never counted as free ($0). *Trade-off:* a new model is blocked until an Admin sets its price.
+- Preserve existing pre-request budget validation and HTTP `429` blocking for metered requests when `spent >= limit`.
+- **Unknown pricing / missing usage bypass risk:** Metered models with no price are blocked before the request is sent. When the provider does not report `usage`, the cost is recorded as unknown, but the budget sum skips it, so that request still adds nothing to the department's spend.
+  - **Unknown pricing enforcement policy (decided, section 4.1 #8):** block requests to any metered model that has no price, in every department. An unknown cost is never counted as free ($0). *Trade-off:* a new metered model is blocked until an Admin sets its price.
 - **Concurrent request risk:** Non-atomic check-then-act allows parallel requests to exceed remaining budget.
-  - **Concurrent budget enforcement strategy (decided, section 4.1 #9):** best-effort post-request accounting in v1 (no lock). Spending may exceed the limit by at most the cost of requests already in flight; the next request after `spent >= limit` is blocked. Reservation is revisited after v1.
+  - **Concurrent budget enforcement strategy (decided, section 4.1 #9):** best-effort post-request accounting in v1 (no lock). Spending may exceed the limit by at most the cost of requests already in flight; the next metered request after `spent >= limit` is blocked. Reservation is revisited after v1.
 - **Validation failure risk:** A `budget_status()` error must not let a request bypass the budget. The policy below is implemented; if the system cannot tell whether a department has a budget, the request is also refused.
   - **Budget validation failure policy (decided, section 4.1 #10):** fail closed (HTTP `503`) for departments with an active budget when the budget check errors. Departments without a budget are unaffected. *Trade-off:* brief outage if SQLite is locked or corrupted.
-- Acceptance: a request to a model with no price is blocked and never logged as $0 cost.
-- Acceptance: once `spent >= limit`, the next request is blocked with HTTP `429`.
+- Acceptance: a request to a metered model with no price is blocked and never logged as $0 cost.
+- Acceptance: once `spent >= limit`, the next metered request is blocked with HTTP `429`. An authorized Free tier request can still proceed.
 - Acceptance: a simulated `budget_status()` error returns HTTP `503` for a department with an active budget.
 
 ### 3.5 Pre-request token estimates (optional)
@@ -166,7 +170,7 @@ Rules:
 Estimating tokens before a request is not exact. Only OpenAI-family tokenizers are reliable with a matching local tokenizer. For other providers it is a rough estimate.
 - Any pre-request figure must be labeled "estimated".
 - Final cost always uses the provider's reported `usage`.
-- Decided (section 4.1 #4): no pre-request cost blocking or warning in v1. The existing budget check (HTTP `429` when `spent >= limit`) stays.
+- Decided (section 4.1 #4): no pre-request cost blocking or warning in v1. The existing budget check (HTTP `429` for Metered when `spent >= limit`) stays.
 
 ### 3.6 Reference sources (responsible: the team, Min and Jin)
 
@@ -193,7 +197,7 @@ Estimating tokens before a request is not exact. Only OpenAI-family tokenizers a
 2. Manual sync only, or scheduled sync too? (Decided: manual only, see 4.1 #2)
 3. Rounding and decimal places? (Decided: store 12, display 4, see 4.1 #6)
 4. Single currency or multi-currency? (Decided, see 4.1 #7)
-5. Track subscription/quota usage in the first version?
+5. Track subscription/quota usage in the first version? (Decided, see 4.1 #3)
 6. Pre-request cost blocking or warning in scope? (Decided, see 4.1 #4)
 7. Which roles besides Admin may view or edit prices in price management? (Decided: Admin only, see 4.1 #5)
 8. Which reference source is available first? (Decided: LiteLLM is optional. See sections 3.3 and 3.6 and PR-06 for explicit switching.)
@@ -206,12 +210,12 @@ Proposals only. Nothing here is decided until the team marks it "Decided" and up
 | --- | --- | --- | --- | --- |
 | 1 | Cached/reasoning token pricing | PR-02 | Include `cached` and `reasoning` token pricing in v1, in addition to `input` and `output`. Details are still being drafted (nested counts such as `reasoning_tokens` must not be double-counted, see PR-02). | Decided |
 | 2 | Manual or scheduled reference sync | PR-06 | Manual sync button only. | Decided |
-| 3 | Track subscription/quota usage | PR-11 | Defer. v1 tracks API cost only. | Pending |
-| 4 | Pre-request cost blocking or warning | 3.5 | Defer. Keep the existing budget check (HTTP `429` when `spent >= limit`). | Decided |
+| 3 | Track subscription/quota usage | PR-11 | Defer subscriptions and quotas. Support explicit Free tier with token tracking and no per-token cost. | Decided |
+| 4 | Pre-request cost blocking or warning | 3.5 | Defer. Keep the existing budget check (HTTP `429` for Metered when `spent >= limit`). | Decided |
 | 5 | Roles besides Admin for prices | PR-04, PR-06 | Only Admins can manage prices. | Decided |
 | 6 | Rounding and decimal places | PR-08 | Preserve the full precision of each per-million rate. Store request costs to 12 decimal places and sum stored amounts before displaying costs to 4 decimal places. | Decided |
 | 7 | Currency | PR-13 | USD only; store `currency` on every record. | Decided |
-| 8 | Unknown pricing enforcement | PR-14 | (A) Block requests to any model that has no price, in every department. An unknown cost is never counted as free ($0). | Decided |
+| 8 | Unknown pricing enforcement | PR-14 | (A) Block requests to any metered model that has no price, in every department. An unknown cost is never counted as free ($0). | Decided |
 | 9 | Concurrent budget enforcement | PR-14 | (B) Best-effort post-request accounting. v1 may exceed the limit by at most the cost of requests already in flight; revisit reservation after v1. | Decided |
 | 10 | Budget validation failure | PR-14 | (A) Fail closed (HTTP `503`) for departments with an active budget; departments without a budget are unaffected. | Decided |
 
@@ -228,4 +232,5 @@ Proposals only. Nothing here is decided until the team marks it "Decided" and up
 | 2026-12-28 | v0.2.4: confirmed 12 decimal places for request costs and 4 for display (PR-08, section 4.1 #6) | Approved by Min |
 | 2026-12-31 | v0.2.5: recorded Admin-only price management, manual sync with optional LiteLLM pricing, explicit source switching, individual review, missing models, first-sync token types and retirement of `prices.json` (#12, #18). | Min |
 | 2027-01-01 | Updated the section 3.0 baseline to reflect request cost calculation, storage, aggregation, and display after #16. | Min / Codex |
-| 2027-01-02 | v0.2.6: replaced the 50% highlight threshold with four colours for the size of a price change (PR-06, #18). | Min |
+| 2027-01-02 | v0.2.5: replaced the 50% highlight threshold with four colours for the size of a price change (PR-06, #18). | Min |
+| 2027-01-02 | v0.2.5: added explicit Free tier billing and the budget exception (PR-11, PR-14, #41). Deferred subscription and quota tracking. | - |
