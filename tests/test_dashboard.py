@@ -485,6 +485,7 @@ def test_a_failed_sync_says_why_and_keeps_the_last_list(client, price_file, monk
 
 
 def script_part(js, start, end):
+    js = js.replace("\r\n", "\n")   # Git checks the file out with CRLF on Windows
     return js[js.index(start):js.index(end, js.index(start))]
 
 
