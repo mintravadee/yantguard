@@ -182,7 +182,7 @@ async function enter(key) {
   loadChats();
   renderBudget(me.budget);
   const sel = $("provider"); sel.replaceChildren();
-  providers.forEach((p) => sel.appendChild(el("option", { value: p.name }, p.label)));
+  providers.forEach((p) => sel.appendChild(el("option", { value: p.name }, p.label + (p.billing_mode === "free" ? " · Free tier" : ""))));
   syncModel();
   const none = !providers.length;
   $("ask").disabled = none;
@@ -197,7 +197,7 @@ function renderBudget(b) {
   box.hidden = false;
   box.className = "msg budget-note " + (b.state === "ok" ? "good" : "bad");
   box.appendChild(el("div", {}, b.state === "exceeded"
-    ? "Your department has used its monthly budget (" + money(b.limit_exact ?? b.limit) + "). Ask an administrator to raise it."
+    ? "Your department has used its monthly budget (" + money(b.limit_exact ?? b.limit) + "). " + (providers.some((p) => p.billing_mode === "free") ? "You can still use Free tier models." : "Ask an administrator to raise it.")
     : "Department budget: " + b.percent + "% used, " + money(b.remaining_exact ?? b.remaining) + " left this month."));
   const bar = el("div", { class: "bar" }), fill = el("span", { class: b.state === "ok" ? "" : b.state });
   fill.style.width = Math.max(2, Math.min(100, Number(b.percent) || 0)) + "%";
@@ -212,6 +212,7 @@ function syncModel() {
 function showAskError(text, neutral) { const b = $("ask-error"); b.hidden = !text; b.textContent = text || ""; b.className = neutral ? "msg" : "msg bad"; }
 
 function historyCost(r) {
+  if (r.billing_mode === "free") return "No per-token cost";
   if (r.cost_usd != null) return money(r.cost_usd_exact ?? r.cost_usd);
   if (!r.success) return "-";
   const missing = [];

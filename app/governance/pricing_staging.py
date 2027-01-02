@@ -60,13 +60,23 @@ def _admin(name):
     return name.strip()
 
 
+def _metered_targets():
+    targets = sync_targets()
+    with get_conn() as conn:
+        for row in conn.execute("SELECT name, free_model FROM free_tier_models"):
+            name, model = identity(row["name"], row["free_model"])
+            if name in targets:
+                targets[name][1].discard(model)
+    return targets
+
+
 def run_sync(created_by, *, transport=None) -> int:
     """Download, check and save the prices of the models in use. Returns the sync ID.
 
     Everything is checked before anything is saved, so a failure leaves the last sync as it was.
     """
     created_by = _admin(created_by)
-    targets = sync_targets()
+    targets = _metered_targets()
     if not any(models for _, models in targets.values()):
         raise GovernanceError("There is no model to sync. Add a known provider, or enter prices by hand.")
     result = fetch_reference_prices(targets, transport=transport)
@@ -149,7 +159,7 @@ def latest_review(*, threshold_percent=DEFAULT_THRESHOLD_PERCENT) -> Review | No
     Models that are no longer in use, or whose provider can no longer be synced, are left out.
     """
     init_db()
-    targets = sync_targets()
+    targets = _metered_targets()
     chosen = {identity(p["name"], p["model"]) for p in providers.list_providers() if p["model"]}
     at = now()
     with get_conn() as conn:
@@ -182,6 +192,10 @@ def _open_item(conn, item_id, targets, at):
                           JOIN pricing_syncs s ON s.id = i.sync_id WHERE i.id=?""", (item_id,)).fetchone()
     if row is None or row["status"] == "replaced" or not _in_use(row, targets):
         raise GovernanceError("This price is no longer waiting for a decision. Open the list again.")
+    # Recheck under the write lock, even for a decision from an old dashboard tab.
+    provider = conn.execute("SELECT free_model FROM free_tier_models WHERE name=?", (row["provider_id"],)).fetchone()
+    if provider and provider["free_model"] and provider["free_model"].lower() == row["model_name"]:
+        raise GovernanceError("Switch to Metered before changing this price.")
     live = find_price(conn, row["provider_id"], row["model_name"], timestamp(at))
     return row, live, _state(row, live, _compare(row, live))
 
