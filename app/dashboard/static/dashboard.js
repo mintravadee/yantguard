@@ -1011,7 +1011,8 @@ function providerState(p) {
   return (t && t.ok) || answered ? ["good", "Working"] : ["untested", "Not tested yet"];
 }
 const providerUsers = (name) => (manageData ? manageData.departments.filter((d) => d.providers.includes(name)) : []);
-const priceText = (p) => p.price_in == null ? "Not set, so requests are blocked" : "$" + p.price_in + " in, $" + p.price_out + " out per 1M tokens" + (p.price_source === "reference" ? " (synced price, estimated)" : "");
+const BUILT_IN_NOTE = " (built-in price, may be outdated)";
+const priceText = (p) => p.price_in == null ? "Not set, so requests are blocked" : "$" + p.price_in + " in, $" + p.price_out + " out per 1M tokens" + (p.price_source === "reference" ? " (synced price, estimated)" : p.price_source === "fallback" ? BUILT_IN_NOTE : "");
 function providerDetails(p) {
   const box = el("div", { class: "details-box" }), actions = el("div", { class: "inline" }), departments = manageData ? manageData.departments : [];
   actions.append(button("Test again", () => testProvider(p)), button("Change key", () => openProviderEdit(p, "key")), button("Model and price", () => openProviderEdit(p, "model")));
@@ -1169,7 +1170,7 @@ const isMissing = (item) => item.state === "no_price" && !item.kept;
 async function decidePrice(item, what, body, done) {
   if (!await act(() => post("/prices/" + item.id + "/" + what, body), done)) await loadManage();       // show what is true now
 }
-const sourceNote = (x) => OWN_PRICE.includes(x.source) ? " (your price)" : x.source === "fallback" ? " (built-in price, may be outdated)" : "";
+const sourceNote = (x) => OWN_PRICE.includes(x.source) ? " (your price)" : x.source === "fallback" ? BUILT_IN_NOTE : "";
 function priceButtons(p, item, words) {            // use the synced price, or cancel it and go back
   const own = item.state === "admin_price", waiting = item.state === "waiting", synced = !!item.live && item.live.source === "reference";
   const next = { in: item.changes.input.new, out: item.changes.output.new }, shown = item.live ? item.live.version_id : null, buttons = [];

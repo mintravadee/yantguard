@@ -547,6 +547,19 @@ def test_own_price_sources_match_the_server(client):
     assert set(re.findall(r'"(\w+)"', script_part(js, "OWN_PRICE = [", "]"))) == pricing_staging.ADMIN_SOURCES
 
 
+def test_a_built_in_price_says_that_it_may_be_outdated(client, price_file):
+    """SPEC PR-12. Without the note, a removed price looks as if it was not removed."""
+    versions.create_version("gemini", "test-model", "1", "2", effective_from=versions.now(), source="fallback")
+    row = next(p for p in client.get("/dashboard/api/providers").json()["providers"] if p["name"] == "gemini")
+    assert (row["price_source"], row["price_in"]) == ("fallback", "1")
+    js = client.get("/dashboard/static/dashboard.js").text
+    assert 'BUILT_IN_NOTE = " (built-in price, may be outdated)"' in js
+    for text in (script_part(js, "const priceText = ", ";\n"), script_part(js, "const sourceNote = ", ";\n")):
+        assert re.search(r'source === "fallback" \? BUILT_IN_NOTE', text)
+    assert "priceText(p)" in script_part(js, "function priceRow(", "\n}\n")
+    assert 'detailLine("Price", priceText(p))' in js
+
+
 def test_changing_a_key_sends_an_own_price_back_so_it_is_not_cleared(client):
     js = client.get("/dashboard/static/dashboard.js").text
     saving = script_part(js, '$("form-provider-edit").addEventListener("submit"', "\n});\n")
