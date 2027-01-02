@@ -523,11 +523,13 @@ def test_a_synced_price_can_be_used_rejected_or_cancelled_on_screen(client):
     controls = script_part(js, "function priceButtons(", "\n}\n")
     assert "shown = item.live ? item.live.version_id : null" in controls   # the price that was on screen
     assert controls.count("live_version_id: shown") == 2 and "replace_admin_price: own" in controls
-    assert 'if (!synced || waiting || item.state === "rejected") buttons.push(button("Use synced price"' in controls
+    assert 'if (!synced || waiting || item.state === "rejected") buttons.push(button("Apply LiteLLM price"' in controls
     assert 'if (waiting) buttons.push(button("Reject"' in controls
-    assert 'else if (synced) buttons.push(button("Cancel synced price"' in controls
+    assert 'else if (synced) buttons.push(button("Stop using LiteLLM price"' in controls
     assert "if (!waiting && !await sure(" in controls and "Stop using your own price" in controls
-    assert 'if (await sure("Stop using the synced price' in controls and "sourceNote(back)" in controls
+    assert 'if (await sure("Stop using the LiteLLM price' in controls and "sourceNote(back)" in controls
+    assert controls.count('"Apply LiteLLM price"') == 2
+    assert controls.count('"Stop using LiteLLM price"') == 2
     assert "its requests will be blocked" in controls and "checkbox" not in controls
     assert 'item.live ? " keeps its price." : " still has no price, so its requests are blocked."' in controls
     assert "if (item && item.changes.input) row.append(...priceButtons(" in script_part(js, "function priceRow(", "\n}\n")

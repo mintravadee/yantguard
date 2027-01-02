@@ -1180,16 +1180,16 @@ function priceButtons(p, item, words) {            // use the synced price, or c
     words.appendChild(line);
   }
   if (item.long_prompt && (waiting || synced)) words.appendChild(el("span", { class: "price-line" }, "Long prompts cost more than this."));
-  if (!synced || waiting || item.state === "rejected") buttons.push(button("Use synced price", async () => {
+  if (!synced || waiting || item.state === "rejected") buttons.push(button("Apply LiteLLM price", async () => {
     const now = item.live ? rates(item.live) : "no price";
-    if (!waiting && !await sure((own ? "Stop using your own price for " + item.model + " and use the synced price?" : "Use the synced price for " + item.model + "?") +
-      (now === rates(next) ? " The price stays " + now + "." : " It changes from " + now + " to " + rates(next) + ".") + " You can go back at any time.", "Use synced price")) return;
+    if (!waiting && !await sure((own ? "Stop using your own price for " + item.model + " and apply the LiteLLM price?" : "Apply the LiteLLM price for " + item.model + "?") +
+      (now === rates(next) ? " The price stays " + now + "." : " It changes from " + now + " to " + rates(next) + ".") + " You can go back at any time.", "Apply LiteLLM price")) return;
     await decidePrice(item, "approve", { live_version_id: shown, replace_admin_price: own }, p.label + " now uses " + rates(next) + ".");
   }, waiting ? "add" : ""));
   if (waiting) buttons.push(button("Reject", () => decidePrice(item, "reject", {}, p.label + (item.live ? " keeps its price." : " still has no price, so its requests are blocked."))));
-  else if (synced) buttons.push(button("Cancel synced price", async () => {
+  else if (synced) buttons.push(button("Stop using LiteLLM price", async () => {
     const back = item.before;
-    if (await sure("Stop using the synced price for " + item.model + "? " + (back ? "It goes back from " + rates(item.live) + " to " + rates(back) + sourceNote(back) + "." : "It had no price before, so its requests will be blocked."), "Cancel synced price"))
+    if (await sure("Stop using the LiteLLM price for " + item.model + "? " + (back ? "It goes back from " + rates(item.live) + " to " + rates(back) + sourceNote(back) + "." : "It had no price before, so its requests will be blocked."), "Stop using LiteLLM price"))
       await decidePrice(item, "cancel", { live_version_id: shown }, p.label + (back ? " now uses " + rates(back) + "." : " has no price now, so its requests are blocked."));
   }));
   return buttons;
