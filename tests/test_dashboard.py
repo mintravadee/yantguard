@@ -1,10 +1,13 @@
+import json
 import re
 from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.governance import accounts, admins, budgets, security, users
+from app.dashboard import routes
+from app.governance import accounts, admins, budgets, pricing_litellm, pricing_staging, providers, security, users
+from app.governance import pricing_versions as versions
 from app.governance.db import log_request
 from app.main import app
 
@@ -75,7 +78,7 @@ def test_dashboard_is_not_listed_in_api_docs():
 def test_dashboard_page_has_the_sidebar_pages_and_the_ids_the_script_needs(client):
     html = client.get("/dashboard").text
     js = client.get("/dashboard/static/dashboard.js").text
-    for page in ("overview", "usage", "security", "log", "people", "providers", "settings"):
+    for page in ("overview", "usage", "security", "log", "people", "providers", "prices", "settings"):
         assert f'data-tab="{page}"' in html and f'id="tab-{page}"' in html
     # every element the script looks up by id must exist in the page
     ids = set(re.findall(r'id="([^"]+)"', html))
@@ -235,6 +238,16 @@ def test_made_up_passwords_are_long_random_and_accepted():
     assert len(many) == 200 and all(re.fullmatch(r"([a-z]{4}-){3}\d{2}", p) for p in many)
 
 
+def test_missing_price_messages_say_requests_are_blocked(client):
+    """A model without a price is refused (SPEC PR-14), so the page must not say it only goes uncounted."""
+    js = client.get("/dashboard/static/dashboard.js").text
+    assert "cost is not counted" not in js
+    assert "has no price, so its requests are blocked" in js
+    assert "Not set, so requests are blocked" in js
+    assert js.count("Without a price, requests to this model are blocked.") == 2   # add and edit windows
+    assert "I do not know the price yet (requests stay blocked until you set one)" in client.get("/dashboard").text
+
+
 def test_dashboard_department_filter_move_note_and_usage_users_api(client):
     html = client.get("/dashboard").text
     assert 'id="log-department"' in html
@@ -284,3 +297,320 @@ def test_dashboard_department_filter_move_note_and_usage_users_api(client):
 
     only_literal = client.get("/dashboard/api/requests", params={"department": "(no user)"}).json()["requests"]
     assert len(only_literal) == 1 and only_literal[0]["user"] == "Literal" and only_literal[0]["department"] == "(no user)"
+
+
+# ---------------------------------------------------------------- synced prices (issue #18)
+PRICES = "/dashboard/api/prices"
+
+
+@pytest.fixture
+def price_file(clean, monkeypatch):
+    """Serve a made-up price file instead of downloading one. Change the returned dict to change the file."""
+    content = {}
+    monkeypatch.setattr(pricing_litellm, "download", lambda transport=None: json.dumps(content).encode())
+    providers.add_provider("gemini", model="test-model", api_key="fake-key-1")
+
+    def put(model, cost_in, cost_out):
+        content[f"gemini/{model}"] = {"litellm_provider": "gemini", "input_cost_per_token": cost_in / 1_000_000,
+                                      "output_cost_per_token": cost_out / 1_000_000}
+    return put
+
+
+def synced(client, model="test-model"):
+    return next(item for item in client.get(PRICES).json()["items"] if item["model"] == model)
+
+
+def admin_actions(client):
+    return [a["action"] for a in client.get("/dashboard/api/manage").json()["actions"]]
+
+
+def test_price_pages_need_a_signed_in_admin(client):
+    stranger = TestClient(app, client=("127.0.0.1", 50001))
+    assert stranger.get(PRICES).status_code == 401
+    for path in ("sync", "1/approve", "1/reject", "1/cancel", "1/keep"):
+        assert stranger.post(f"{PRICES}/{path}", json={"live_version_id": None}).status_code == 401
+        assert client.post(f"{PRICES}/{path}", json={"live_version_id": None},
+                           headers={"origin": "https://evil.example"}).status_code == 403
+
+
+def test_sync_review_and_approve_a_price(client, price_file):
+    assert client.get(PRICES).json()["synced_at"] is None
+    versions.create_version("gemini", "test-model", "0.75", "4", effective_from=versions.now(), source="fallback")
+    price_file("test-model", 1.5, 4)
+    assert client.post(f"{PRICES}/sync").status_code == 200
+    page = client.get(PRICES).json()
+    assert page["synced_by"] == "boss" and page["stale"] is False and page["source_url"].startswith("https://")
+    item = synced(client)
+    assert (item["state"], item["in_use"], item["live"]["in"], item["live"]["source"]) == ("waiting", True, "0.75", "fallback")
+    assert item["changes"] == {
+        "input": {"current": "0.75", "new": "1.5", "status": "changed", "flagged": True, "level": "medium", "percent": "+100.0"},
+        "output": {"current": "4", "new": "4", "status": "unchanged", "flagged": False, "level": None, "percent": "+0.0"}}
+
+    answer = {"live_version_id": item["live"]["version_id"]}
+    assert client.post(f"{PRICES}/{item['id']}/approve", json=answer).status_code == 200
+    assert versions.get_price("gemini", "test-model")["input_price"] == Decimal("1.5")
+    assert versions.get_price("gemini", "test-model")["created_by"] == "boss"
+    assert client.post(f"{PRICES}/{item['id']}/approve", json=answer).status_code == 400
+    assert admin_actions(client).count("approved synced price") == 1   # one change, one log entry
+
+
+def test_the_page_must_say_which_price_it_showed(client, price_file):
+    price_file("test-model", 3, 4)
+    client.post(f"{PRICES}/sync")
+    item = synced(client)
+    assert item["live"] is None and item["changes"]["input"]["percent"] is None
+    assert client.post(f"{PRICES}/{item['id']}/approve", json={}).status_code == 422
+    versions.create_version("gemini", "test-model", "9", "9", effective_from=versions.now(), source="fallback")
+    late = client.post(f"{PRICES}/{item['id']}/approve", json={"live_version_id": None})
+    assert late.status_code == 400 and "changed since" in late.json()["detail"]
+
+
+def test_reject_and_keep_using_from_the_dashboard(client, price_file):
+    versions.create_version("gemini", "test-model", "1", "2", effective_from=versions.now(), source="fallback")
+    price_file("test-model", 3, 4)
+    client.post(f"{PRICES}/sync")
+    assert client.post(f"{PRICES}/{synced(client)['id']}/reject").status_code == 200
+    assert synced(client)["state"] == "rejected"
+    price_file("test-model", 0, 0)
+    client.post(f"{PRICES}/sync")
+    item = synced(client)
+    assert (item["state"], item["skipped"], item["kept"], item["changes"]) == ("no_price", "zero", False, {})
+    assert client.post(f"{PRICES}/{item['id']}/keep").status_code == 200
+    assert synced(client)["kept"] is True and versions.get_price("gemini", "test-model")["input_price"] == 1
+    assert {"rejected synced price", "kept the price of a model", "synced prices"} <= set(admin_actions(client))
+
+
+def test_an_own_price_is_replaced_only_with_a_second_confirmation(client, price_file):
+    providers.save_provider("gemini", model="test-model", price_in="3", price_out="3")
+    price_file("test-model", 1, 2)
+    client.post(f"{PRICES}/sync")
+    item = synced(client)
+    assert item["state"] == "admin_price"
+    answer = {"live_version_id": item["live"]["version_id"]}
+    assert client.post(f"{PRICES}/{item['id']}/approve", json=answer).status_code == 400
+    assert versions.get_price("gemini", "test-model")["source"] == "manual"
+    assert client.post(f"{PRICES}/{item['id']}/approve", json={**answer, "replace_admin_price": True}).status_code == 200
+    assert versions.get_price("gemini", "test-model")["source"] == "reference"
+
+
+def test_cancel_goes_back_to_the_own_price(client, price_file):
+    providers.save_provider("gemini", model="test-model", price_in="3", price_out="3")
+    price_file("test-model", 1, 2)
+    client.post(f"{PRICES}/sync")
+    item = synced(client)
+    assert item["before"] is None
+    url = f"{PRICES}/{item['id']}"
+    client.post(f"{url}/approve", json={"live_version_id": item["live"]["version_id"], "replace_admin_price": True})
+    item = synced(client)
+    assert item["live"]["source"] == "reference" and item["before"] == {"source": "manual", "in": "3", "out": "3"}
+    assert client.post(f"{url}/cancel", json={}).status_code == 422   # the page must say which price it showed
+    assert client.post(f"{url}/cancel", json={"live_version_id": None}).status_code == 400
+    assert client.post(f"{url}/cancel", json={"live_version_id": item["live"]["version_id"]}).status_code == 200
+    price = versions.get_price("gemini", "test-model")
+    assert (price["input_price"], price["source"], price["created_by"]) == (3, "manual", "boss")
+    assert synced(client)["state"] == "admin_price" and admin_actions(client).count("cancelled synced price") == 1
+
+
+def test_price_history_shows_each_change_once_and_cannot_be_edited(client, price_file):
+    url = "/dashboard/api/price-history"
+    assert TestClient(app, client=("127.0.0.1", 50001)).get(url).status_code == 401
+    assert client.get(url).json() == {"total": 0, "changes": []}   # the built-in prices of a new install are not changes
+    providers.save_provider("gemini", model="test-model", price_in="0.30", price_out="3", created_by="boss")
+    price_file("test-model", 1, 2)
+    client.post(f"{PRICES}/sync")
+    item = synced(client)
+    client.post(f"{PRICES}/{item['id']}/approve", json={"live_version_id": item["live"]["version_id"], "replace_admin_price": True})
+    page = client.get(url).json()
+    newest, first = page["changes"]
+    own = {"source": "manual", "in": "0.30", "out": "3"}
+    assert page["total"] == 2 and (first["old"], first["new"], first["by"]) == (None, own, "boss")
+    assert (newest["provider"], newest["model"], newest["old"], newest["by"]) == ("gemini", "test-model", own, "boss")
+    assert newest["new"] == {"source": "reference", "in": "1", "out": "2"} and newest["at"] > first["at"]
+    for method in ("post", "put", "delete"):
+        assert getattr(client, method)(url).status_code == 405
+
+
+def test_price_history_page_lists_only_the_newest_changes(client, price_file, monkeypatch):
+    monkeypatch.setattr(routes, "PRICE_CHANGE_LIMIT", 2)
+    for price in ("1", "2", "3"):
+        providers.save_provider("gemini", model="test-model", price_in=price, price_out="9", created_by="boss")
+    page = client.get("/dashboard/api/price-history").json()
+    assert page["total"] == 3 and [c["new"]["in"] for c in page["changes"]] == ["3", "2"]
+
+
+def test_price_history_has_its_own_page(client):
+    html = client.get("/dashboard").text
+    js = client.get("/dashboard/static/dashboard.js").text
+    page = html[html.index('id="tab-prices"'):html.index('id="tab-settings"')]
+    assert 'id="history-search"' in page and "<button" not in page and html.index('data-tab="providers"') < html.index('data-tab="prices"')
+    assert 'if (name === "prices") loadPriceHistory();' in script_part(js, "function showTab(", "\n}\n")
+    assert "renderPriceHistory()" in script_part(js, "async function loadManage()", "\n}\n")   # the provider names arrive there
+    columns = script_part(js, "const HISTORY = [", "];\n")
+    assert re.findall(r'^  \["([^"]+)"', columns, re.M) == ["When", "Model", "Old price", "New price", "Type", "By"]
+    kinds = script_part(js, "const priceType", ";\n")
+    assert all(kind in kinds for kind in ('"Your price"', '"Synced price"', '"Built-in price"'))
+    drawn = script_part(js, "function renderPriceHistory(", "\n}\n")
+    assert "aria-sort" in drawn and '"Show more"' in drawn and "toLowerCase().includes(q)" in drawn
+    assert "post(" not in drawn
+
+
+def test_price_history_can_be_filtered_by_period_and_sorted_by_date(client):
+    html = client.get("/dashboard").text
+    js = client.get("/dashboard/static/dashboard.js").text
+    page = html[html.index('id="tab-prices"'):html.index('id="tab-settings"')]
+    period = script_part(page, '<select id="history-period"', "</select>")
+    assert re.findall(r'<option value="([^"]*)">([^<]+)', period) == [   # the first one is the default and hides nothing
+        ("", "All time"), ("today", "Today"), ("7", "Last 7 days"), ("30", "Last 30 days"), ("365", "Last 365 days")]
+    order = script_part(page, '<select id="history-sort"', "</select>")
+    assert re.findall(r'<option value="([^"]+)">([^<]+)', order) == [("newest", "Newest first"), ("oldest", "Oldest first")]
+    drawn = script_part(js, "function renderPriceHistory(", "\n}\n")
+    assert "Date.parse(c.at) >= since" in drawn
+    assert '$("history-sort").value = ' in drawn                         # a click on a column title changes the list too
+    assert '$("history-period").value = ""' in drawn                     # "Clear" also brings back every period
+    assert '$("history-period").addEventListener("change"' in js and '$("history-sort").addEventListener("change"' in js
+
+
+def test_a_failed_sync_says_why_and_keeps_the_last_list(client, price_file, monkeypatch):
+    price_file("test-model", 3, 4)
+    client.post(f"{PRICES}/sync")
+    before = client.get(PRICES).json()
+
+    def offline(transport=None):
+        raise pricing_litellm.PriceDownloadError("The price file could not be downloaded. Check the internet connection.")
+
+    monkeypatch.setattr(pricing_litellm, "download", offline)
+    failed = client.post(f"{PRICES}/sync")
+    assert failed.status_code == 400 and "internet connection" in failed.json()["detail"]
+    assert client.get(PRICES).json() == before and admin_actions(client).count("synced prices") == 1
+
+
+def script_part(js, start, end):
+    return js[js.index(start):js.index(end, js.index(start))]
+
+
+def test_model_prices_are_on_the_providers_page_and_load_with_it(client):
+    html = client.get("/dashboard").text
+    js = client.get("/dashboard/static/dashboard.js").text
+    page = html[html.index('id="tab-providers"'):html.index('id="tab-settings"')]
+    assert page.index('id="m-providers"') < page.index('id="sync-prices"') < page.index('id="m-prices"')
+    assert "not official" in page and "until you choose a synced price" in page
+    loading = script_part(js, "async function loadManage()", "\n}\n")
+    assert "/dashboard/api/prices" in loading and "renderPrices()" in loading
+    assert "prices.ok ?" in loading   # a problem with the prices must not empty the other lists
+
+
+def test_model_prices_list_only_the_model_each_provider_uses(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    page = script_part(js, "function renderPrices(", "\n}\n")
+    assert "providerData.map(priceRow)" in page   # one line for each provider, also before the first sync
+    assert "priceData.items.filter((i) => i.in_use)" in script_part(js, "const syncedItems", ";\n")
+    assert js.count("priceData.items") == 1       # nothing on the page reads the models that are not in use
+    row = script_part(js, "function priceRow(", "\n}\n")
+    assert "priceText(p)" in row and '" (your price)"' in row and "i.provider === p.name" in row
+    for grouped in ("Waiting for review", "No change", "Your own prices", "price-group"):
+        assert grouped not in js
+
+
+def test_see_other_models_opens_the_litellm_site_in_a_new_tab(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    assert 'OTHER_MODELS = "https://models.litellm.ai/"' in js
+    link = script_part(js, "href: OTHER_MODELS", ")")
+    assert 'target: "_blank"' in link and 'rel: "noopener noreferrer"' in link and '"See other models"' in link
+
+
+def test_a_synced_price_can_be_used_rejected_or_cancelled_on_screen(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    controls = script_part(js, "function priceButtons(", "\n}\n")
+    assert "shown = item.live ? item.live.version_id : null" in controls   # the price that was on screen
+    assert controls.count("live_version_id: shown") == 2 and "replace_admin_price: own" in controls
+    assert 'if (!synced || waiting || item.state === "rejected") buttons.push(button("Apply LiteLLM price"' in controls
+    assert 'if (waiting) buttons.push(button("Reject"' in controls
+    assert 'else if (synced) buttons.push(button("Stop using LiteLLM price"' in controls
+    assert "if (!waiting && !await sure(" in controls and "Stop using your own price" in controls
+    assert 'if (await sure("Stop using the LiteLLM price' in controls and "sourceNote(back)" in controls
+    assert controls.count('"Apply LiteLLM price"') == 2
+    assert controls.count('"Stop using LiteLLM price"') == 2
+    assert "its requests will be blocked" in controls and "checkbox" not in controls
+    assert 'item.live ? " keeps its price." : " still has no price, so its requests are blocked."' in controls
+    assert "if (item && item.changes.input) row.append(...priceButtons(" in script_part(js, "function priceRow(", "\n}\n")
+
+
+def test_an_own_price_is_shown_without_the_synced_one(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    controls = script_part(js, "function priceButtons(", "\n}\n")
+    compared = script_part(controls, "if (waiting) {", "\n  }\n")
+    assert '"New " + rates(next)' in compared and "flagged" in compared
+    assert controls.count("flagged") == compared.count("flagged")   # only a price waiting for review is compared
+    assert 'waiting = item.state === "waiting"' in controls and '"Sync "' not in js
+
+
+def test_a_changed_price_shows_its_percentage_in_a_colour_for_its_size(client):
+    js, css = (client.get(f"/dashboard/static/dashboard.{kind}").text for kind in ("js", "css"))
+    compared = script_part(script_part(js, "function priceButtons(", "\n}\n"), "if (waiting) {", "\n  }\n")
+    assert '[["input", "in"], ["output", "out"]]' in compared and "changeTag(item.changes[kind], side)" in compared
+    tag = script_part(js, "function changeTag(", "\n}\n")
+    assert '"price-change " + c.level' in tag and 'c.percent + "%"' in tag
+    assert 'c.percent[0] + "<0.1%"' in tag          # a change that rounds to 0.0 is still shown, with its sign
+    assert "Over 50%" not in js
+    for level in ("small", "medium", "large", "extreme"):
+        assert f".price-change.{level} {{" in css
+
+
+def test_a_very_small_change_keeps_its_sign(client, price_file):
+    versions.create_version("gemini", "test-model", "1", "1", effective_from=versions.now(), source="fallback")
+    price_file("test-model", 1.0001, 0.9999)
+    client.post(f"{PRICES}/sync")
+    changes = synced(client)["changes"]
+    assert [(changes[kind]["percent"], changes[kind]["level"]) for kind in ("input", "output")] == [
+        ("+0.0", "small"), ("-0.0", "small")]
+
+
+def test_own_price_sources_match_the_server(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    assert set(re.findall(r'"(\w+)"', script_part(js, "OWN_PRICE = [", "]"))) == pricing_staging.ADMIN_SOURCES
+
+
+def test_a_built_in_price_says_that_it_may_be_outdated(client, price_file):
+    """SPEC PR-12. Without the note, a removed price looks as if it was not removed."""
+    versions.create_version("gemini", "test-model", "1", "2", effective_from=versions.now(), source="fallback")
+    row = next(p for p in client.get("/dashboard/api/providers").json()["providers"] if p["name"] == "gemini")
+    assert (row["price_source"], row["price_in"]) == ("fallback", "1")
+    js = client.get("/dashboard/static/dashboard.js").text
+    assert 'BUILT_IN_NOTE = " (built-in price, may be outdated)"' in js
+    for text in (script_part(js, "const priceText = ", ";\n"), script_part(js, "const sourceNote = ", ";\n")):
+        assert re.search(r'source === "fallback" \? BUILT_IN_NOTE', text)
+    assert "priceText(p)" in script_part(js, "function priceRow(", "\n}\n")
+    assert 'detailLine("Price", priceText(p))' in js
+
+
+def test_changing_a_key_sends_an_own_price_back_so_it_is_not_cleared(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    saving = script_part(js, '$("form-provider-edit").addEventListener("submit"', "\n});\n")
+    untouched = script_part(saving, "const untouched = ", ";\n")
+    assert "!OWN_PRICE.includes(p.price_source)" in untouched          # the same list as the server, see the test above
+    assert "price_in: untouched ? null : priceIn" in saving
+
+
+def test_a_model_missing_from_the_price_list_offers_two_choices(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    row = script_part(js, "function missingPrice(", "\n}\n")
+    assert '"Change model or price"' in row and 'openProviderEdit(p, "model")' in row
+    assert '"Keep using"' in row and "await sure(" in row and "reminded in 30 days" in row
+    assert row.index("if (!item.live) return") < row.index('"Keep using"')   # without a price there is nothing to keep
+    skipped = script_part(js, "const SKIPPED = {", "};")
+    for reason in (pricing_litellm.NOT_FOUND, pricing_litellm.INCOMPLETE, pricing_litellm.ZERO, pricing_litellm.CONFLICT):
+        assert f"  {reason}: " in skipped
+
+
+def test_needs_attention_never_questions_an_own_price(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    todo = script_part(js, "function priceTodo(", "\n}\n")
+    assert '"waiting"' in todo and "isMissing" in todo and "priceData.stale" in todo and "syncedItems()" in todo
+    assert "admin_price" not in todo
+    assert "rows.push(...prices)" in script_part(js, "function renderTodo(", "\n}\n")
+
+
+def test_saving_without_a_price_asks_first(client):
+    js = client.get("/dashboard/static/dashboard.js").text
+    assert js.count('"Save without a price")') == 2   # add and edit windows
+    assert js.count("requests are blocked until you set one.") == 2

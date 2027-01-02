@@ -239,9 +239,10 @@ def last_tests() -> dict:
 
 # ---------------------------------------------------------------- changing
 def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
-                  price_in=None, price_out=None, created_by=None, preset=None) -> str:
+                  price_in=None, price_out=None, created_by=None, preset=None, price_from=None) -> str:
     """Add or update a provider. A blank key is retained only for the same destination.
     preset is stored only when the entry is first added; an update never changes it.
+    price_from is the price version the rates were copied from, when an admin did not choose them.
     A blank label keeps the saved label."""
     init_db()
     name = (name or "").strip().lower()
@@ -278,20 +279,36 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
         conn.execute("BEGIN IMMEDIATE")
         spec = BUILTIN.get(name, {})
         priced_model = model or os.getenv(spec.get("model_env", "")) or spec.get("default_model")
-        if price_in is not None:
+        if price_in is not None and price_from:
+            pricing_versions.insert_version(conn, name, priced_model, price_in, price_out,
+                                            effective_from=pricing_versions.now(), created_by=created_by,
+                                            source=price_from["source"], change_reason=price_from["change_reason"])
+        elif price_in is not None:
             pricing_versions.save_current(conn, name, priced_model, price_in, price_out, created_by=created_by)
         elif priced_model:
             instant = pricing_versions.timestamp(pricing_versions.now())
             current = pricing_versions.find_price(conn, name, priced_model, instant)
-            if current and current["source"] in {"manual", "migration"}:
+            if current and current["source"] in {"manual", "migration", "prices_json"}:
                 if current["effective_to"] is not None:
                     raise GovernanceError("Resolve scheduled prices before clearing the current price.")
                 conn.execute("UPDATE model_pricing_versions SET effective_to=? WHERE id=?", (instant, current["id"]))
                 from app.governance.pricing_defaults import PRICES
 
+                # SPEC 3.3: the approved reference price comes before the built-in one. A cancelled one is no longer
+                # approved: pricing_staging.cancel ends the price and saves its decision with the same time.
+                reference = conn.execute(
+                    """SELECT v.*, EXISTS (SELECT 1 FROM pricing_sync_items i WHERE i.provider_id=v.provider_id
+                              AND i.model_name=v.model_name AND i.status='rejected' AND i.decided_at=v.effective_to) AS cancelled
+                       FROM model_pricing_versions v WHERE v.provider_id=? AND v.model_name=? AND v.source='reference'
+                       ORDER BY v.version DESC LIMIT 1""", pricing_versions.identity(name, priced_model)).fetchone()
                 model_key = priced_model.strip().lower()
                 owner = "gemini" if model_key.startswith("gemini-") else "groq"
-                if name == owner and model_key in PRICES:
+                if reference and not reference["cancelled"]:
+                    pricing_versions.insert_version(
+                        conn, name, priced_model, reference["input_price"], reference["output_price"],
+                        effective_from=pricing_versions.now(), created_by=created_by, source="reference",
+                        change_reason=reference["change_reason"])
+                elif name == owner and model_key in PRICES:
                     pricing_versions.save_current(conn, name, priced_model, *PRICES[model_key],
                                                   source="fallback")
         conn.execute(
@@ -312,6 +329,21 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
 # Extra accounts of a built-in provider use the provider's OpenAI-style address.
 COMPAT_URL = {"gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
               "groq": "https://api.groq.com/openai/v1"}
+
+
+def _offered_price(name, model, price_in, price_out):
+    """The first account's price version, when a second account was given the same rates.
+
+    The dashboard fills these in, so they must not count as a price the administrator entered.
+    """
+    if not (model or "").strip() or price_in is None or price_out is None:
+        return None
+    try:
+        price = pricing_versions.get_price(name, model)
+    except pricing_versions.PriceNotFound:
+        return None
+    same = (price["input_price"], price["output_price"]) == _clean_prices(price_in, price_out)
+    return price if same and price["source"] in {"reference", "fallback"} else None
 
 
 def add_provider(name, *, label=None, base_url=None, model=None, api_key=None,
@@ -340,7 +372,8 @@ def add_provider(name, *, label=None, base_url=None, model=None, api_key=None,
     else:
         label = f"{(label or rows[name]['label'])[:50]} ({n})"
     return save_provider(new_name, label=label, base_url=base_url, model=model, api_key=key,
-                         price_in=price_in, price_out=price_out, created_by=created_by, preset=name)
+                         price_in=price_in, price_out=price_out, created_by=created_by, preset=name,
+                         price_from=_offered_price(name, model, price_in, price_out))
 
 
 def delete_provider(name) -> None:
