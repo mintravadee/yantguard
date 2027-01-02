@@ -1,8 +1,8 @@
 # SPEC.md — YantGuard
 
-Status: DRAFT v0.2.4 — Last reviewed: 2026-12-28
+Status: DRAFT v0.2.6 — Last reviewed: 2027-01-02
 
-Requirements are owned by the Milestone Owner (Min), as defined in `AGENTS.md` section 1. Changes to this file follow `AGENTS.md` section 10.
+Changes to this file are user decisions (Min or Jin, depending on who is the user), as defined in `AGENTS.md` section 1, and go in a `docs/` branch (never mixed with code).
 Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team decisions. AI agents must not decide them; they ask the user, and the team decides.
 
 ## 1. Overview
@@ -39,7 +39,7 @@ Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team
 
 | Requirement | Status | Notes |
 | --- | --- | --- |
-| Provider-specific model pricing | Partial | Prices are versioned per provider and model. `data/prices.json` supports provider-scoped entries; older global entries are copied to each provider. Built-in `PRICES` cover only the `gemini` and `groq` provider IDs, and model-prefix matching is still used when there is no exact match. |
+| Provider-specific model pricing | Partial | Prices are versioned per provider and model. Price lookup still imports provider-scoped entries from `data/prices.json` and copies older global entries to each provider. Section 3.3 describes its retirement. Built-in `PRICES` cover only the `gemini` and `groq` provider IDs, and model-prefix matching is still used when there is no exact match. |
 | Historical request cost preservation | Implemented | `requests.cost_usd` is stored at request time and never recalculated. The rates behind it are kept in `model_pricing_versions`. |
 | Pricing version history and audit references | Partial | Price versions are immutable, and `requests.price_version_id` records the version used (`NULL` for unknown costs and older rows). One version covers both input and output prices, not one per token type. Stored sources (`manual`, `prices_json`, `migration`, `fallback`) do not yet match the status values in section 3.3. |
 | Unknown pricing and invalid token usage handling | Partial | A model with no price is blocked with HTTP `403` before the provider is called. Missing or invalid token counts are recorded as unknown (`NULL`), and so is the cost when the input or output count is missing. Budgets do not count requests with an unknown cost (see PR-14). |
@@ -76,6 +76,8 @@ For each (provider, model, token type), the system uses the first available sour
 | 4 | None | `unknown` | "Price unknown" |
 
 Rules:
+- For each provider and model, an Admin can enter a price manually or choose LiteLLM to review reference rates. Selecting LiteLLM or syncing prices leaves any active Admin override in place until the Admin explicitly confirms a switch under PR-06.
+- Retire `data/prices.json` as a price source. Stop importing new or changed file entries. Previously imported prices that are active remain active as Admin overrides. Preserve their version history and original `prices_json` attribution.
 - An unknown price is shown as "unknown". It is never shown as 0 and never guessed from a similar model.
 - The `test` status exists only in the test environment and must never appear in production data.
 - Prices must never be fetched from the network during a live gateway request.
@@ -93,19 +95,33 @@ Rules:
 **PR-03 Price history & request-to-version link.** Prices are immutable and versioned (`version_id`, `effective_from`). A price change inserts a new version and never overwrites prior versions. Each logged request records the applied `version_id` per token type, reported `usage`, and calculated `cost`.
 - Acceptance: after a price change, historical `requests.cost_usd` values and their version explanations remain unchanged.
 
-**PR-04 Admin override.** An Admin can create or change a price for any provider, model, and token type.
+**PR-04 Admin override.** Only Admins can access price management, including viewing and editing prices, syncing references, and approving or rejecting changes. An Admin can create or change a price for any provider, model, and token type.
 - Acceptance: the override takes priority over all other sources from its `effective_from` date.
+- Acceptance: to switch from a reference price to an Admin override, the Admin enters and confirms the manual rate. The new version takes priority from its effective date.
+- Acceptance: in either direction, apply the source switch, create the new price version and record exactly one audit entry per price change in a single transaction. Preserve prior versions and historical request costs (PR-03 and PR-05). Cancellation, rejection or failure leaves the active price and source unchanged.
 - Acceptance: invalid input is rejected (negative values, non-numeric values, missing currency). A price of 0 requires an extra confirmation and a reason.
 
 **PR-05 Audit log.** Every price creation or change is logged with: who, when, old value, new value, reason, and source status.
 - Acceptance: the log cannot be edited from the UI. Every price change has exactly one log entry.
 
-**PR-06 Reference price sync.** An Admin can trigger a sync from a reference source. The sync downloads data into a staging area, not into live prices.
-- Acceptance: before anything is applied, the Admin sees a diff (new, changed, removed prices).
-- Acceptance: a change larger than 50% (threshold configurable) is highlighted and needs explicit approval per item.
+**PR-06 Reference price sync.** An Admin starts a sync manually with a dashboard button. There is no scheduled sync in v1. Download reference prices into staging and leave live prices unchanged until approval.
+- The first sync implementation covers input and output rates only. Cached and reasoning rates remain in v1 scope for later work under PR-02.
+- Acceptance: list only models from configured providers. Before applying anything, show current and retrieved rates side by side and identify new, changed and removed entries.
+- Acceptance: if a model is missing from a new download, flag it and keep its existing price active.
+- Acceptance: the Admin approves or rejects each proposed price individually. No bulk approval is allowed, whatever the size of the change. New models and changes from a previous price of zero always require individual approval.
+- Acceptance: highlight every change with its percentage and sign, for input and output separately. The colour shows the size of the change and affects highlighting only. In v1 the limits are fixed in the code.
+
+  | Colour | Price goes up | Price goes down | Reason for the limit |
+  | --- | --- | --- | --- |
+  | Green | below 25% | below 20% | With the same usage, a department below its 80% budget warning stays within its budget. |
+  | Yellow | 25% to 100% | 20% to 50% | A rise of 25% can take a department at the 80% warning to 100%. |
+  | Orange | above 100%, below 900% | above 50%, below 90% | More than 2 times higher or lower. |
+  | Red | 900% or more | 90% or more | 10 times or more. It may be a wrong unit or a moved decimal point. |
+
+- Acceptance: approval creates a reference price version subject to section 3.3 priority. Approving a reference price alone cannot displace an active Admin override.
+- Acceptance: to switch from an Admin override to LiteLLM, show the current override and proposed reference rate together. The Admin must explicitly confirm ending the override and approving the individual reference price in the same action. The override ends only when the reference price takes effect (PR-04).
 - Acceptance: a failed or invalid download changes nothing and shows an error.
 - Acceptance: each applied record stores the source URL and download time.
-- [PM DECISION] Manual sync button only, or also a scheduled sync? Recommendation for the first version: manual only.
 
 **PR-07 Offline behaviour.** If the network is unavailable, the system keeps working with existing prices.
 - Acceptance: with no network, cost calculation still succeeds using the existing price records.
@@ -154,8 +170,8 @@ Estimating tokens before a request is not exact. Only OpenAI-family tokenizers a
 
 ### 3.6 Reference sources (responsible: the team, Min and Jin)
 
-- OpenRouter public models list, and the LiteLLM community price file, are candidate reference sources.
-- They are third-party data. They can lag behind official pricing or differ from direct provider billing.
+- LiteLLM's community price file is the first optional reference source. Admins can enter manual rates without syncing. OpenRouter's public models list remains a candidate for later work.
+- Third-party data can lag behind official pricing or differ from direct provider billing.
 - Before an Admin approves a reference snapshot, check key models against the provider's official pricing page.
 - Field names and units must be verified against the real source before building the importer. Do not rely on memory.
 
@@ -174,12 +190,13 @@ Estimating tokens before a request is not exact. Only OpenAI-family tokenizers a
 ## 4. Open questions (all [PM DECISION])
 
 1. Cached/reasoning token pricing in the first version? (Decided, see 4.1 #1)
-2. Manual sync only, or scheduled sync too?
+2. Manual sync only, or scheduled sync too? (Decided: manual only, see 4.1 #2)
 3. Rounding and decimal places? (Decided: store 12, display 4, see 4.1 #6)
 4. Single currency or multi-currency? (Decided, see 4.1 #7)
 5. Track subscription/quota usage in the first version?
 6. Pre-request cost blocking or warning in scope? (Decided, see 4.1 #4)
-7. Which roles besides Admin may view or edit prices?
+7. Which roles besides Admin may view or edit prices in price management? (Decided: Admin only, see 4.1 #5)
+8. Which reference source is available first? (Decided: LiteLLM is optional. See sections 3.3 and 3.6 and PR-06 for explicit switching.)
 
 ### 4.1 v1 decision proposals (pending team decision)
 
@@ -188,10 +205,10 @@ Proposals only. Nothing here is decided until the team marks it "Decided" and up
 | # | Decision | Where | Proposal for v1 | Status |
 | --- | --- | --- | --- | --- |
 | 1 | Cached/reasoning token pricing | PR-02 | Include `cached` and `reasoning` token pricing in v1, in addition to `input` and `output`. Details are still being drafted (nested counts such as `reasoning_tokens` must not be double-counted, see PR-02). | Decided |
-| 2 | Manual or scheduled reference sync | PR-06 | Manual sync button only. | Pending |
+| 2 | Manual or scheduled reference sync | PR-06 | Manual sync button only. | Decided |
 | 3 | Track subscription/quota usage | PR-11 | Defer. v1 tracks API cost only. | Pending |
 | 4 | Pre-request cost blocking or warning | 3.5 | Defer. Keep the existing budget check (HTTP `429` when `spent >= limit`). | Decided |
-| 5 | Roles besides Admin for prices | Section 4 | Defer. Admin only views and edits prices. | Pending |
+| 5 | Roles besides Admin for prices | PR-04, PR-06 | Only Admins can manage prices. | Decided |
 | 6 | Rounding and decimal places | PR-08 | Preserve the full precision of each per-million rate. Store request costs to 12 decimal places and sum stored amounts before displaying costs to 4 decimal places. | Decided |
 | 7 | Currency | PR-13 | USD only; store `currency` on every record. | Decided |
 | 8 | Unknown pricing enforcement | PR-14 | (A) Block requests to any model that has no price, in every department. An unknown cost is never counted as free ($0). | Decided |
@@ -209,4 +226,6 @@ Proposals only. Nothing here is decided until the team marks it "Decided" and up
 | 2026-12-28 | v0.2.2 draft: update PR-08 and section 4.1 #6 to propose 10 vs 12 stored decimals, preserve `price_per_1M` precision, and sum from stored values before 4-decimal display rounding; note current 8-decimal code baseline in section 3.0 | Min |
 | 2026-12-28 | v0.2.3: saved-chat rule decided by the team (section 2); updated the status of missing token usage in section 3.0 and the PR-14 risk note to match the code; no pricing requirement or decision changed | Min / Jin |
 | 2026-12-28 | v0.2.4: confirmed 12 decimal places for request costs and 4 for display (PR-08, section 4.1 #6) | Approved by Min |
+| 2026-12-31 | v0.2.5: recorded Admin-only price management, manual sync with optional LiteLLM pricing, explicit source switching, individual review, missing models, first-sync token types and retirement of `prices.json` (#12, #18). | Min |
 | 2027-01-01 | Updated the section 3.0 baseline to reflect request cost calculation, storage, aggregation, and display after #16. | Min / Codex |
+| 2027-01-02 | v0.2.6: replaced the 50% highlight threshold with four colours for the size of a price change (PR-06, #18). | Min |
