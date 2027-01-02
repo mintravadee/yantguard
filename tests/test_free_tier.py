@@ -25,6 +25,15 @@ def test_billing_controls_and_validation(admin, fake):
     assert admin.get(url).json()["providers"][0]["billing_mode"] == "free"
 
 
+def test_admin_log_records_the_billing_mode(admin, fake):
+    body = dict(name="test-local", model="test-model", base_url=fake)
+    assert admin.post(API + "/providers", json={**body, "new": True, "billing_mode": "free"}).status_code == 200
+    assert admin.post(API + "/providers", json={**body, "new": False, "price_in": "1", "price_out": "2"}).status_code == 200
+    saved = [a for a in admin.get(API + "/manage").json()["actions"] if a["action"] == "saved provider"]
+    assert [a["detail"] for a in saved] == ["test-local (Metered)", "test-local (Free tier)"]
+    assert all(a["admin_name"] for a in saved)
+
+
 def test_free_requests_keep_tokens_and_history(clean, monkeypatch):
     monkeypatch.setenv("YANTGUARD_REQUIRE_KEY", "true")
     monkeypatch.setenv("GROQ_API_KEY", "fake")

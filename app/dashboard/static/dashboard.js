@@ -1068,6 +1068,8 @@ for (const prefix of ["pv", "pe"]) {
     $(prefix + "-" + mode).addEventListener("change", () => updateBilling(prefix));
   }
 }
+// Free tier is the admin's word only: nothing here can see what the provider really bills.
+const sureFree = (model) => sure("Use Free tier for " + (model || "this model") + "? Yant Guard will not count its cost or stop it when the budget is used up. Check with the provider that this account is not billed.", "Use Free tier");
 function openProviderDialog() {
   openDialog($("provider-dialog"), $("form-provider"), $("pv-error")); $("pv-models").replaceChildren(); wizard.prices = {};
   $("pv-departments").replaceChildren(...(manageData ? manageData.departments : []).map((d) => {
@@ -1119,6 +1121,7 @@ async function saveNewProvider() {
   if ((priceIn === null) !== (priceOut === null)) throw new Error("Enter both prices, or leave both empty.");
   if (!$("pv-free").checked && priceIn === null && !wizard.known && !$("pv-unknown").checked) throw new Error("Enter the price, or tick that you do not know it yet.");
   if (!$("pv-free").checked && priceIn === null && !wizard.known && !await sure("Save " + model + " without a price? Its requests are blocked until you set one.", "Save without a price")) throw new Error("Not saved. Enter both prices first.");
+  if ($("pv-free").checked && !await sureFree(model)) throw new Error("Not saved. Check your plan with the provider, or choose Metered.");
   const r = await post("/providers", { name: $("pv-name").value.trim(), label: p.custom ? $("pv-name").value.trim() : p.local ? "Local model" : p.label, base_url: $("pv-url").value.trim() || null,
     billing_mode: $("pv-free").checked ? "free" : "metered", model: model, api_key: $("pv-key").value.trim() || null, price_in: priceIn, price_out: priceOut, new: true });
   const chosen = [...$("pv-departments").querySelectorAll("input:checked")].map((x) => x.value);
@@ -1170,6 +1173,8 @@ $("form-provider-edit").addEventListener("submit", async (ev) => {
   const untouched = $("pe-model").value.trim() === p.model && priceIn === p.price_in && priceOut === p.price_out && !OWN_PRICE.includes(p.price_source);
   if (editPart === "key" && !key && p.key_hint) { dialogError($("pe-error"), new Error("Paste the new key.")); return; }
   if (editPart === "model" && !$("pe-free").checked && priceIn === null && priceOut === null && !await sure("Save " + $("pe-model").value.trim() + " without a price? If it has no approved or built-in price, its requests are blocked until you set one.", "Save without a price")) return;
+  const newlyFree = $("pe-free").checked && (p.billing_mode !== "free" || $("pe-model").value.trim() !== p.model);
+  if (editPart === "model" && newlyFree && !await sureFree($("pe-model").value.trim())) return;
   try {
     await post("/providers", { name: p.name, billing_mode: $("pe-free").checked ? "free" : "metered", label: p.label, base_url: p.base_url ? $("pe-url").value.trim() : null, model: $("pe-model").value.trim() || null, api_key: key || null, price_in: untouched ? null : priceIn, price_out: untouched ? null : priceOut, new: false });
     closeDialog($("provider-edit-dialog")); await testProvider(p); load();

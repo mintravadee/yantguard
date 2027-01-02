@@ -463,7 +463,8 @@ def list_providers():
 @protected.post("/providers")
 def save_provider(body: ProviderIn, admin: dict = Depends(current_admin)):
     save = providers.add_provider if body.new else providers.save_provider
-    name = _run(admin, "saved provider", body.name.strip().lower(), lambda: save(
+    mode = "Free tier" if body.billing_mode == "free" else "Metered"
+    name = _run(admin, "saved provider", f"{body.name.strip().lower()} ({mode})", lambda: save(
         body.name, label=body.label, base_url=body.base_url, model=body.model, api_key=body.api_key,
         billing_mode=body.billing_mode, price_in=body.price_in, price_out=body.price_out, created_by=admin["username"]))
     return {"ok": True, "name": name}
