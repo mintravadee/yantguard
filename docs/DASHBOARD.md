@@ -4,8 +4,8 @@ Open `/dashboard` (or the YantGuard desktop app). Files: `app/dashboard/static/`
 
 ## Pages (left menu)
 - **Monitor:** Overview, Usage (numbers for the period, departments, users, outcomes, models), Security (what the filter caught, editable filter rules, audit entries), Request log.
-- **Manage:** People (sign-up requests, users and API keys, email logins, departments, allowed providers and budgets), Providers (add, test, edit, remove AI providers), Settings (admins, sign-ups, employee app address, backup, admin activity).
-- A red number on **People** counts waiting sign-up requests; **Providers** shows "!" when no AI provider is set up.
+- **Manage:** People (sign-up requests, users and API keys, email logins, departments, allowed providers and budgets), Providers (add, test, edit, remove AI providers), Price history (every price change), Settings (admins, sign-ups, employee app address, backup, admin activity).
+- A red number on **People** counts waiting sign-up requests; **Providers** shows "!" when no AI provider is set up, a provider has a problem, or synced prices need a look.
 
 ## Overview
 From top to bottom:
@@ -34,7 +34,40 @@ One line per request, newest first and grouped by day: time, user, result, cost.
 - One line each: status, model, cost this month. Statuses: Working, No price set, Not tested yet, No key, and what the last test said (Key rejected, No credit left, Busy or out of quota, Model not found, Too slow, Cannot be reached, Not working). Failed tests and missing prices also show under Needs attention.
 - The last test result is stored (`provider_tests`: never a key or an answer) and cleared when the settings change. An answer after a failed test also counts as Working.
 - **+ Add provider** has three steps: choose, connect (the key is checked), and finish (model, price, who can use it). Known prices are offered; an unknown price is asked for and never guessed.
-- A line opens for Test again, Change key, Model and price, Remove, and who can use it.
+- A line opens for Test again, Change key, Model and price, Remove, and who can use it. Saving a metered model without a price asks first, because its requests are blocked.
+
+### Billing mode
+
+Choose **Metered** (default) or **Free tier** in the last step of **Add provider** or in **Model and price**. Check the account and model with the provider first. This setting only changes how YantGuard tracks costs. It cannot change the provider’s bill or enforce its quota. Choosing **Free tier** asks for confirmation, and the admin activity in Settings shows the mode each time a provider is saved.
+
+**Free tier** locks both price fields and hides LiteLLM actions for this model. When every provider is on Free tier, **Sync prices** is switched off. Switching back before saving keeps the rates you typed. Changing the model goes back to **Metered**. YantGuard records reported tokens and shows **No per-token cost**. The request adds nothing to department spending and is allowed even when the budget is used up. Access rules and security checks still apply. Previous charges stay in the monthly total.
+
+### Model prices
+- One line for each provider: the model it uses and the price in use per 1M tokens. **See other models** opens LiteLLM's public model list in a new tab.
+- **Sync prices** downloads LiteLLM's public price list and compares it with the prices in use. The list is not official, and nothing changes until an admin chooses a synced price.
+- **Apply LiteLLM price** is on every metered line that has a price in the list, unless that price is already in use. **Stop using LiteLLM price** goes back to the price used before, and says first which price that is. An own price that was removed does not come back: the built-in price is used, and a model without one is blocked until an admin sets a price.
+- When a built-in or synced price differs from the list, the line also shows the new price, and **Reject** keeps the old one. Every change shows its percentage for input and output. The sign says whether the price goes up or down, and the colour says how large the change is (table below). After **Reject** or **Stop using LiteLLM price** the synced price can still be chosen without another sync. "Long prompts cost more than this" means the list has a higher price for long prompts. Only the normal price is used, so those costs can be shown too low.
+- A built-in price is marked "(built-in price, may be outdated)", here and in the provider's details. It is used when a model has no own or synced price, also after an admin removed theirs.
+- A price an admin entered is marked "(your price)". A sync never replaces, flags or compares it. The synced price is only shown in the confirmation after **Apply LiteLLM price**.
+- When the list does not have the model, or has no usable price for it (0, incomplete or conflicting), the line says so. **Keep using** warns first, keeps the price and reminds again after 30 days. **Change model or price** opens the provider's window. A model without any price stays blocked.
+- Colours of a price change. They help to choose what to check first and do not say that a price is right:
+
+  | Colour | Price goes up | Price goes down | Why the limit is there |
+  | --- | --- | --- | --- |
+  | Green | below 25% | below 20% | With the same usage, a department below its 80% budget warning stays within its budget. |
+  | Yellow | 25% to 100% | 20% to 50% | A rise of 25% can take a department at the 80% warning to 100%. |
+  | Orange | above 100%, below 900% | above 50%, below 90% | More than 2 times higher or lower. |
+  | Red | 900% or more | 90% or more | 10 times or more. It may be a wrong unit or a moved decimal point. |
+
+- Needs attention lists new prices waiting for review, models missing from the list, and a last sync older than 30 days. It only looks at the models in use.
+- Every sync, approval, rejection, cancellation and "Keep using" is in the admin activity. API: `GET /dashboard/api/prices`, and `POST` to `/prices/sync`, `/prices/{id}/approve`, `/prices/{id}/reject`, `/prices/{id}/cancel` and `/prices/{id}/keep`.
+
+## Price history
+- Every price change, newest first unless you choose another order: when, model and provider, old price, new price, type (Your price, Synced price or Built-in price) and who did it. Nothing can be edited here.
+- **Period** shows All time, Today, or the last 7, 30 or 365 days, in the time zone of the computer. **Newest first** / **Oldest first** sorts by date; a column title sorts by that column.
+- Models and providers that are no longer used stay in the list. The built-in prices a new install starts with are not changes; they appear as the old price when they are replaced.
+- "No price" means the price ended without another one, so requests to that model were blocked. "By" is "-" for prices imported from a file, and when an own price was cleared without another one; the admin activity in Settings still shows who saved the provider.
+- The page reads `GET /dashboard/api/price-history` (`price_changes()` in `app/governance/pricing_versions.py`) and lists the newest 1,000 changes. Search and Period only look at those.
 
 ## Security
 - **Filter status:** on, or a red warning when `YANTGUARD_FILTER=false` switches it off for the whole server. The Overview shows the same warning.
@@ -49,7 +82,7 @@ One line per request, newest first and grouped by day: time, user, result, cost.
 Explanations sit behind small **?** buttons next to headings (hover or click). Adding things is done with buttons and small dialogs: **+ Add user** and **+ Add department**. A new install shows a three-step **Get started** card on the Overview (provider, department, user); it disappears when all three are done. Empty lists show a button for the next step.
 
 ## Tables
-Every table has sortable headers (click twice to reverse). Tables with more than 8 rows get a search box, and long tables open 25 rows at a time ("Show more"). Search and sort survive a refresh.
+The Price history table has sortable headers (click twice to reverse), a search box, and choices for period and order, and opens 25 rows at a time ("Show more"). They survive a refresh of the data.
 
 ## Safety and feedback
 - Everything that takes something away (access, a provider, a key, a password, a sign-up request) asks first in a dialog (Cancel is the default; Esc cancels).

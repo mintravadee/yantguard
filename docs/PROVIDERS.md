@@ -7,7 +7,7 @@ No file editing and no restart.
 
 1. Open the dashboard (`/dashboard`), page **Providers**, and press **+ Add provider**.
 2. Choose the provider and paste its **API key**. Yant Guard asks the provider which models the key can use.
-3. Pick the **model** and check the price (filled in when it is known).
+3. Pick the **model** and the **billing mode**, and check the price (filled in when it is known).
 4. Tick the **departments** that may use it and finish. Yant Guard saves it and sends one tiny request, then says
    in plain words what happened (connected, key rejected, no credit, model not found, provider busy, ...).
 
@@ -20,8 +20,22 @@ Editing a provider: leave the key box empty to keep the saved key; the model lis
 | Local model (Ollama, LM Studio) | Runs on the same computer. No API key needed. `http://` is allowed only for this. |
 | Other (OpenAI-compatible API) | Enter your own name, base URL and model. |
 
-**Prices (optional).** Enter the price per 1M input and output tokens so cost, budgets and the
-dashboard work for models Yant Guard does not know. Leave both empty to show no cost.
+**Billing mode and prices.**
+
+- **Metered** (default): the provider charges per token. Enter the price per 1M input and output tokens when
+  Yant Guard does not know it. Without a price, requests to the model are blocked (HTTP 403).
+- **Free tier**: no price is needed. Tokens are recorded with "No per-token cost", nothing is added to department
+  spending, and requests still work when the budget is used up.
+
+Yant Guard cannot see the provider's bill. If a billed account is set to Free tier, its cost is not counted and not
+stopped. To stay safe, use an API key from an account with no payment method, or set a spending limit at the
+provider if it offers one.
+
+**Synced prices (metered models).** Under **Model prices** on the Providers page, **Sync prices** downloads LiteLLM's
+public price list and compares it with the prices in use. No price changes until you press **Apply LiteLLM price** on a
+line. **Reject** keeps the price in use. The list is not official, so check the provider's own price page first. Only
+Gemini, Groq, OpenAI, Mistral AI, DeepSeek, Together AI and OpenRouter at their own addresses can be synced. Enter other
+prices by hand. See [Model prices](DASHBOARD.md#model-prices) for every button and the colours.
 
 ## How keys are protected
 
