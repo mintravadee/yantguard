@@ -158,7 +158,8 @@ def logout(request: Request):
 @router.get("/api/me", dependencies=[Depends(desktop_only)])
 def me(who: dict = Depends(current_user)):
     allowed = set(users.allowed_providers(who["department"]))
-    options = [{"name": p["name"], "label": p["label"], "model": p["model"]}
+    options = [{"name": p["name"], "label": p["label"], "model": p["model"],
+                **({"billing_mode": "free"} if p["billing_mode"] == "free" else {})}
                for p in providers.list_providers() if p["configured"] and p["name"] in allowed]
     b = budgets.budget_status(who["department"])
     return {

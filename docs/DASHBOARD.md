@@ -34,7 +34,13 @@ One line per request, newest first and grouped by day: time, user, result, cost.
 - One line each: status, model, cost this month. Statuses: Working, No price set, Not tested yet, No key, and what the last test said (Key rejected, No credit left, Busy or out of quota, Model not found, Too slow, Cannot be reached, Not working). Failed tests and missing prices also show under Needs attention.
 - The last test result is stored (`provider_tests`: never a key or an answer) and cleared when the settings change. An answer after a failed test also counts as Working.
 - **+ Add provider** has three steps: choose, connect (the key is checked), and finish (model, price, who can use it). Known prices are offered; an unknown price is asked for and never guessed.
-- A line opens for Test again, Change key, Model and price, Remove, and who can use it. Saving a model without a price asks first, because its requests are blocked.
+- A line opens for Test again, Change key, Model and price, Remove, and who can use it. Saving a metered model without a price asks first, because its requests are blocked.
+
+### Billing mode
+
+Choose **Metered** (default) or **Free tier** in the last step of **Add provider** or in **Model and price**. Check the account and model with the provider first. This setting only changes how YantGuard tracks costs. It cannot change the provider’s bill or enforce its quota.
+
+**Free tier** locks both price fields and hides LiteLLM actions for this model. Switching back before saving keeps the rates you typed. YantGuard records reported tokens and shows **No per-token cost**. The request adds nothing to department spending and is allowed even when the budget is used up. Access rules and security checks still apply. Previous charges stay in the monthly total.
 
 ### Model prices
 - One line for each provider: the model it uses and the price in use per 1M tokens. **See other models** opens LiteLLM's public model list in a new tab.

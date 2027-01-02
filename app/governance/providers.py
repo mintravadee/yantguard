@@ -124,7 +124,9 @@ def _clean_prices(price_in, price_out):
 def _rows() -> dict:
     init_db()
     with get_conn() as conn:
-        return {r["name"]: dict(r) for r in conn.execute("SELECT * FROM providers ORDER BY name")}
+        rows = conn.execute("""SELECT p.*, f.free_model FROM providers p
+                               LEFT JOIN free_tier_models f ON f.name=p.name ORDER BY p.name""")
+        return {r["name"]: dict(r) for r in rows}
 
 
 def known_providers() -> tuple:
@@ -192,6 +194,9 @@ def list_providers() -> list:
             "preset": row["preset"] or name,   # NULL = older row: guess for display only
             **_active_prices(name, row["model"]),
         })
+    for entry in out:
+        free_model = rows.get(entry["name"], {}).get("free_model")
+        entry["billing_mode"] = "free" if free_model and free_model == entry["model"] else "metered"
     return out
 
 
@@ -239,7 +244,7 @@ def last_tests() -> dict:
 
 # ---------------------------------------------------------------- changing
 def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
-                  price_in=None, price_out=None, created_by=None, preset=None, price_from=None) -> str:
+                  price_in=None, price_out=None, created_by=None, preset=None, price_from=None, billing_mode="metered") -> str:
     """Add or update a provider. A blank key is retained only for the same destination.
     preset is stored only when the entry is first added; an update never changes it.
     price_from is the price version the rates were copied from, when an admin did not choose them.
@@ -247,6 +252,13 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
     init_db()
     name = (name or "").strip().lower()
     api_key = _clean_key(api_key)
+    if billing_mode not in ("metered", "free"):
+        raise GovernanceError("Choose Metered or Free tier.")
+    if billing_mode == "free":
+        if not (model or "").strip():
+            raise GovernanceError("Choose a model for Free tier.")
+        if price_in is not None or price_out is not None:
+            raise GovernanceError("Free tier cannot include token prices.")
     price_in, price_out = _clean_prices(price_in, price_out)
     model = (model or "").strip() or None
     if model and len(model) > 100:
@@ -285,7 +297,7 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
                                             source=price_from["source"], change_reason=price_from["change_reason"])
         elif price_in is not None:
             pricing_versions.save_current(conn, name, priced_model, price_in, price_out, created_by=created_by)
-        elif priced_model:
+        elif priced_model and billing_mode == "metered":
             instant = pricing_versions.timestamp(pricing_versions.now())
             current = pricing_versions.find_price(conn, name, priced_model, instant)
             if current and current["source"] in {"manual", "migration", "prices_json"}:
@@ -321,6 +333,9 @@ def save_provider(name, *, label=None, base_url=None, model=None, api_key=None,
             (name, label, kind, base_url, model, key_enc,
              str(price_in) if price_in is not None else None,
              str(price_out) if price_out is not None else None, preset))
+        conn.execute("DELETE FROM free_tier_models WHERE name=?", (name,))
+        if billing_mode == "free":
+            conn.execute("INSERT INTO free_tier_models (name, free_model) VALUES (?, ?)", (name, model))
         conn.execute("DELETE FROM provider_tests WHERE provider = ?", (name,))  # it says nothing about the new settings
     apply_to_environment()
     return name
@@ -347,7 +362,7 @@ def _offered_price(name, model, price_in, price_out):
 
 
 def add_provider(name, *, label=None, base_url=None, model=None, api_key=None,
-                 price_in=None, price_out=None, created_by=None) -> str:
+                 price_in=None, price_out=None, created_by=None, billing_mode="metered") -> str:
     """Add a NEW provider entry. The same provider with a different API key becomes another entry
     (openai, openai-2, ...). The same key twice is refused. Returns the name that was saved."""
     init_db()
@@ -362,7 +377,7 @@ def add_provider(name, *, label=None, base_url=None, model=None, api_key=None,
         r["name"] == name and r["configured"] for r in list_providers()))
     if not in_use:
         return save_provider(name, label=label, base_url=base_url, model=model, api_key=key,
-                             price_in=price_in, price_out=price_out, created_by=created_by, preset=name)
+                             price_in=price_in, price_out=price_out, created_by=created_by, billing_mode=billing_mode, preset=name)
     n = 2
     while f"{name}-{n}" in rows or f"{name}-{n}" in BUILTIN:
         n += 1
@@ -372,7 +387,7 @@ def add_provider(name, *, label=None, base_url=None, model=None, api_key=None,
     else:
         label = f"{(label or rows[name]['label'])[:50]} ({n})"
     return save_provider(new_name, label=label, base_url=base_url, model=model, api_key=key,
-                         price_in=price_in, price_out=price_out, created_by=created_by, preset=name,
+                         price_in=price_in, price_out=price_out, created_by=created_by, billing_mode=billing_mode, preset=name,
                          price_from=_offered_price(name, model, price_in, price_out))
 
 
@@ -383,6 +398,7 @@ def delete_provider(name) -> None:
     with get_conn() as conn:
         if conn.execute("SELECT 1 FROM providers WHERE name = ?", (name,)).fetchone() is None:
             raise GovernanceError(f"Provider '{name}' has no saved settings.")
+        conn.execute("DELETE FROM free_tier_models WHERE name=?", (name,))
         conn.execute("DELETE FROM providers WHERE name = ?", (name,))
         conn.execute("DELETE FROM provider_tests WHERE provider = ?", (name,))
         if name not in BUILTIN:

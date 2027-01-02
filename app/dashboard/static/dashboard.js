@@ -698,7 +698,7 @@ function reasonText(r) {                // the stored reason, with the filter's 
 function logDetails(r) {
   const box = el("div", { class: "log-details" }), reason = r.status_code === 200 ? "" : reasonText(r);
   if (reason) box.appendChild(el("p", {}, reason));
-  [["AI", [r.model, r.provider && providerLabel(r.provider)].filter(Boolean).join(", ")], ["Department", r.department], ["Cost", r.cost_usd == null ? "" : money(r.cost_usd_exact ?? r.cost_usd)],
+  [["AI", [r.model, r.provider && providerLabel(r.provider)].filter(Boolean).join(", ")], ["Department", r.department], ["Cost", r.billing_mode === "free" ? "No per-token cost" : r.cost_usd == null ? "" : money(r.cost_usd_exact ?? r.cost_usd)],
     ["Tokens", r.tokens == null ? "" : int(r.tokens)], ["Time taken", r.latency_ms == null ? "" : seconds(r.latency_ms)], ["Sent", when(r.time)], ["HTTP code", r.status_code]]
     .filter(([, value]) => value).forEach(([label, value]) => { const cell = el("div"); cell.append(el("small", {}, label), document.createTextNode(String(value))); box.appendChild(cell); });
   return box;
@@ -707,7 +707,7 @@ function logRow(r) {
   const at = new Date(r.time), open = log.open === r.id;
   const row = el("button", { type: "button", class: "row log-row", "aria-expanded": String(open) });
   row.append(el("span", { class: "muted" }, at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })), el("i", { class: "dot " + resultKind(r), "aria-hidden": "true" }),
-    el("span", { class: "name" }, r.user), el("span", { class: "log-result" }, r.outcome), el("span", { class: "amount" }, r.cost_usd == null ? "" : money(r.cost_usd_exact ?? r.cost_usd)), icon("next"));
+    el("span", { class: "name" }, r.user), el("span", { class: "log-result" }, r.outcome), el("span", { class: "amount" }, r.billing_mode === "free" ? "No per-token cost" : r.cost_usd == null ? "" : money(r.cost_usd_exact ?? r.cost_usd)), icon("next"));
   row.addEventListener("click", () => {
     const wasOpen = row.getAttribute("aria-expanded") === "true";
     $("log-list").querySelectorAll(".log-details").forEach((x) => x.remove());
@@ -1007,12 +1007,12 @@ function providerState(p) {
   const t = p.test, answered = p.month.last_answer;
   if (!p.configured) return ["refused", "No key"];
   if (t && !t.ok && !(answered && answered > t.at)) return ["failed", t.result];
-  if (p.price_in == null) return ["refused", "No price set"];
+  if (p.billing_mode !== "free" && p.price_in == null) return ["refused", "No price set"];
   return (t && t.ok) || answered ? ["good", "Working"] : ["untested", "Not tested yet"];
 }
 const providerUsers = (name) => (manageData ? manageData.departments.filter((d) => d.providers.includes(name)) : []);
 const BUILT_IN_NOTE = " (built-in price, may be outdated)";
-const priceText = (p) => p.price_in == null ? "Not set, so requests are blocked" : "$" + p.price_in + " in, $" + p.price_out + " out per 1M tokens" + (p.price_source === "reference" ? " (synced price, estimated)" : p.price_source === "fallback" ? BUILT_IN_NOTE : "");
+const priceText = (p) => p.billing_mode === "free" ? "Free tier · No per-token cost" : p.price_in == null ? "Not set, so requests are blocked" : "$" + p.price_in + " in, $" + p.price_out + " out per 1M tokens" + (p.price_source === "reference" ? " (synced price, estimated)" : p.price_source === "fallback" ? BUILT_IN_NOTE : "");
 function providerDetails(p) {
   const box = el("div", { class: "details-box" }), actions = el("div", { class: "inline" }), departments = manageData ? manageData.departments : [];
   actions.append(button("Test again", () => testProvider(p)), button("Change key", () => openProviderEdit(p, "key")), button("Model and price", () => openProviderEdit(p, "model")));
@@ -1039,7 +1039,7 @@ function renderProviders(list) {
   list.forEach((p) => {
     const [kind, words] = providerState(p), status = el("span", {}, words), nobody = !providerUsers(p.name).length;
     status.appendChild(el("small", { class: nobody ? "status-warning" : "" }, nobody ? "Nobody can use it yet" : p.test ? "Tested " + ago(p.test.at) : ""));
-    box.append(...openRow([el("i", { class: "dot " + kind, "aria-hidden": "true" }), named(p.label, p.model || "No model"), status,
+    box.append(...openRow([el("i", { class: "dot " + kind, "aria-hidden": "true" }), named(p.label, (p.model || "No model") + (p.billing_mode === "free" ? " · Free tier" : "")), status,
       el("span", { class: "amount", title: "This month" }, usdUnits(p.month.cost_usd_exact ?? p.month.cost_usd) > 0n ? money(p.month.cost_usd_exact ?? p.month.cost_usd) : "")], openProvider === p.name,
     () => { openProvider = openProvider === p.name ? null : p.name; renderProviders(providerData); refocus(box, p.label); }, () => providerDetails(p), "provider-row"));
   });
@@ -1052,7 +1052,22 @@ async function testProvider(p) {
 
 // ---- adding a provider in three steps: choose, connect, finish
 const wizard = { step: 1, preset: null, prices: {}, known: false };
-const priceOrNull = (id) => $(id).value.trim() || null;
+const priceOrNull = (id) => $(id).disabled ? null : $(id).value.trim() || null;
+function updateBilling(prefix) {
+  const free = $(prefix + "-free").checked;
+  $(prefix + "-in").disabled = $(prefix + "-out").disabled = free;
+  if (prefix === "pv") $("pv-unknown-box").hidden = free || !!wizard.prices[$("pv-model").value.trim()];
+  $(prefix + "-price-note").textContent = free
+    ? "No per-token cost. We record usage without adding it to the department's spending. Check your plan before saving."
+    : prefix === "pv" && wizard.known ? "Known price per 1M tokens. Leave empty to use it."
+    : prefix === "pv" ? "Per 1M tokens, from the provider's price page. Without a price, requests to this model are blocked."
+    : "Per 1M tokens. Without a price, requests to this model are blocked.";
+}
+for (const prefix of ["pv", "pe"]) {
+  for (const mode of ["metered", "free"]) {
+    $(prefix + "-" + mode).addEventListener("change", () => updateBilling(prefix));
+  }
+}
 function openProviderDialog() {
   openDialog($("provider-dialog"), $("form-provider"), $("pv-error")); $("pv-models").replaceChildren(); wizard.prices = {};
   $("pv-departments").replaceChildren(...(manageData ? manageData.departments : []).map((d) => {
@@ -1062,7 +1077,7 @@ function openProviderDialog() {
   goStep(1);
 }
 function choosePreset(p) {
-  wizard.preset = p; $("pv-name").value = p.custom ? "" : p.id; $("pv-url").value = p.url || ""; $("pv-key").value = ""; $("pv-model").value = "";
+  $("pv-metered").checked = true; wizard.preset = p; $("pv-name").value = p.custom ? "" : p.id; $("pv-url").value = p.url || ""; $("pv-key").value = ""; $("pv-model").value = "";
   $("pv-name-box").hidden = !p.custom; $("pv-url-box").hidden = !p.custom && !p.local; $("pv-key-box").hidden = !!p.local; $("pv-hint").textContent = p.hint; goStep(2);
 }
 function goStep(n) {
@@ -1079,8 +1094,7 @@ function showKnownPrice() {
   wizard.known = !!known && !exists;             // a second account gets a name of its own, so its price has to be saved with it
   $("pv-in").placeholder = wizard.known ? known.in : ""; $("pv-out").placeholder = wizard.known ? known.out : "";
   if (known && exists && !$("pv-in").value && !$("pv-out").value) { $("pv-in").value = known.in; $("pv-out").value = known.out; }
-  $("pv-unknown-box").hidden = !!known;
-  $("pv-price-note").textContent = wizard.known ? "Known price per 1M tokens. Leave empty to use it." : "Per 1M tokens, from the provider's price page. Without a price, requests to this model are blocked." + (wizard.preset.local ? " Enter 0 if it is free." : "");
+  updateBilling("pv");
 }
 $("pv-model").addEventListener("input", showKnownPrice);
 $("pv-key").addEventListener("input", () => {
@@ -1103,10 +1117,10 @@ async function saveNewProvider() {
   const p = wizard.preset, model = $("pv-model").value.trim(), priceIn = priceOrNull("pv-in"), priceOut = priceOrNull("pv-out");
   if (!model) throw new Error("Choose a model.");
   if ((priceIn === null) !== (priceOut === null)) throw new Error("Enter both prices, or leave both empty.");
-  if (priceIn === null && !wizard.known && !$("pv-unknown").checked) throw new Error("Enter the price, or tick that you do not know it yet.");
-  if (priceIn === null && !wizard.known && !await sure("Save " + model + " without a price? Its requests are blocked until you set one.", "Save without a price")) throw new Error("Not saved. Enter both prices first.");
+  if (!$("pv-free").checked && priceIn === null && !wizard.known && !$("pv-unknown").checked) throw new Error("Enter the price, or tick that you do not know it yet.");
+  if (!$("pv-free").checked && priceIn === null && !wizard.known && !await sure("Save " + model + " without a price? Its requests are blocked until you set one.", "Save without a price")) throw new Error("Not saved. Enter both prices first.");
   const r = await post("/providers", { name: $("pv-name").value.trim(), label: p.custom ? $("pv-name").value.trim() : p.local ? "Local model" : p.label, base_url: $("pv-url").value.trim() || null,
-    model: model, api_key: $("pv-key").value.trim() || null, price_in: priceIn, price_out: priceOut, new: true });
+    billing_mode: $("pv-free").checked ? "free" : "metered", model: model, api_key: $("pv-key").value.trim() || null, price_in: priceIn, price_out: priceOut, new: true });
   const chosen = [...$("pv-departments").querySelectorAll("input:checked")].map((x) => x.value);
   closeDialog($("provider-dialog")); $("pv-key").value = ""; openProvider = r.name;
   try { for (const d of chosen) await post("/access", { department: d, provider: r.name, allowed: true }); } catch (e) { notify(e.message, false); }
@@ -1130,14 +1144,23 @@ async function openProviderEdit(p, part) {
   editedProvider = p; editPart = part; openDialog($("provider-edit-dialog"), $("form-provider-edit"), $("pe-error"));
   $("pe-title").textContent = (part === "key" ? "Change key: " : "Model and price: ") + p.label; $("pe-key-part").hidden = part !== "key"; $("pe-model-part").hidden = part === "key";
   $("pe-url-box").hidden = !p.base_url; $("pe-url").value = p.base_url || ""; $("pe-model").value = p.model || ""; $("pe-in").value = p.price_in == null ? "" : p.price_in; $("pe-out").value = p.price_out == null ? "" : p.price_out;
-  $("pe-price-note").textContent = "Per 1M tokens. Without a price, requests to this model are blocked."; $("pe-models").replaceChildren();
+  $(p.billing_mode === "free" ? "pe-free" : "pe-metered").checked = true;
+  updateBilling("pe");
+  $("pe-models").replaceChildren();
+  let known = {};
+  $("pe-model").oninput = () => {
+    const model = $("pe-model").value.trim(), k = known[model];
+    $(model === p.model && p.billing_mode === "free" ? "pe-free" : "pe-metered").checked = true;
+    $("pe-in").value = k ? k.in : "";
+    $("pe-out").value = k ? k.out : "";
+    updateBilling("pe");
+  };
   if (part === "key") { $("pe-key").focus(); return; }
   $("pe-model").focus();
   try {                                            // the model names are a help, not needed to save
     const r = await post("/providers/discover", { name: p.name, base_url: p.base_url }); if (editedProvider !== p) return;
     $("pe-models").replaceChildren(...r.models.map((m) => el("option", { value: m })));
-    const known = r.prices || {};
-    $("pe-model").oninput = () => { const k = known[$("pe-model").value.trim()]; $("pe-in").value = k ? k.in : ""; $("pe-out").value = k ? k.out : ""; };       // never keep the old model's price
+    known = r.prices || {};
   } catch (e) { /* type the name instead */ }
 }
 $("form-provider-edit").addEventListener("submit", async (ev) => {
@@ -1146,9 +1169,9 @@ $("form-provider-edit").addEventListener("submit", async (ev) => {
   // A price nobody typed (from the built-in list) stays that way: sending it back would mark it as entered by an admin.
   const untouched = $("pe-model").value.trim() === p.model && priceIn === p.price_in && priceOut === p.price_out && !OWN_PRICE.includes(p.price_source);
   if (editPart === "key" && !key && p.key_hint) { dialogError($("pe-error"), new Error("Paste the new key.")); return; }
-  if (editPart === "model" && priceIn === null && priceOut === null && !await sure("Save " + $("pe-model").value.trim() + " without a price? If it has no approved or built-in price, its requests are blocked until you set one.", "Save without a price")) return;
+  if (editPart === "model" && !$("pe-free").checked && priceIn === null && priceOut === null && !await sure("Save " + $("pe-model").value.trim() + " without a price? If it has no approved or built-in price, its requests are blocked until you set one.", "Save without a price")) return;
   try {
-    await post("/providers", { name: p.name, label: p.label, base_url: p.base_url ? $("pe-url").value.trim() : null, model: $("pe-model").value.trim() || null, api_key: key || null, price_in: untouched ? null : priceIn, price_out: untouched ? null : priceOut, new: false });
+    await post("/providers", { name: p.name, billing_mode: $("pe-free").checked ? "free" : "metered", label: p.label, base_url: p.base_url ? $("pe-url").value.trim() : null, model: $("pe-model").value.trim() || null, api_key: key || null, price_in: untouched ? null : priceIn, price_out: untouched ? null : priceOut, new: false });
     closeDialog($("provider-edit-dialog")); await testProvider(p); load();
   } catch (e) { dialogError($("pe-error"), e); }
 });
@@ -1210,8 +1233,9 @@ function missingPrice(p, item, words) {
 function priceRow(p) {
   const row = el("div", { class: "row" }), words = el("div", { class: "row-main" }), item = syncedItems().find((i) => i.provider === p.name);
   words.append(el("strong", {}, p.model || "No model"), document.createTextNode(" " + p.label),
-    el("span", { class: "price-line" }, (p.price_in == null ? "Price: " : "Now ") + priceText(p) + (OWN_PRICE.includes(p.price_source) ? " (your price)" : "")));
+    el("span", { class: "price-line" }, (p.price_in == null ? "Price: " : "Now ") + priceText(p) + (p.billing_mode !== "free" && OWN_PRICE.includes(p.price_source) ? " (your price)" : "")));
   row.appendChild(words);
+  if (p.billing_mode === "free") return row;
   if (item && item.changes.input) row.append(...priceButtons(p, item, words));
   else if (item && isMissing(item)) row.append(...missingPrice(p, item, words));
   return row;
@@ -1220,6 +1244,7 @@ function renderPrices() {
   const box = $("m-prices"), d = priceData; box.replaceChildren();
   $("price-synced").textContent = !d ? "" : d.synced_at ? "Last sync: " + ago(d.synced_at) + " by " + d.synced_by : "No sync yet";
   if (!d) box.appendChild(el("p", { class: "status-exceeded" }, "Could not load the synced prices."));
+  $("sync-prices").disabled = providerData.length > 0 && providerData.every((p) => p.billing_mode === "free");
   box.append(...providerData.map(priceRow));
   if (!providerData.length) box.appendChild(el("p", { class: "muted" }, "No AI provider yet."));
   const more = el("p", { class: "note" });
@@ -1230,7 +1255,7 @@ function priceTodo() {                             // only the models in use, an
   const items = syncedItems(), waiting = items.filter((i) => i.state === "waiting").length, open = () => button("Open", () => showTab("providers"));
   const rows = items.filter((i) => isMissing(i) && i.live).map((i) => attentionRow("warning", i.model, "has no usable price in the latest sync", open()));   // without any price it is listed above as blocked
   if (waiting) rows.unshift(attentionRow("providers", plural(waiting, "synced price"), waiting === 1 ? "is waiting for your review" : "are waiting for your review", open()));
-  if (priceData.stale) rows.push(attentionRow("warning", "Model prices", "were last synced more than 30 days ago", open()));
+  if (priceData.stale && providerData.some((p) => p.billing_mode !== "free")) rows.push(attentionRow("warning", "Model prices", "were last synced more than 30 days ago", open()));
   return rows;
 }
 $("sync-prices").addEventListener("click", async (ev) => {

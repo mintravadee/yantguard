@@ -36,14 +36,14 @@ def key_required() -> bool:
     return os.getenv("YANTGUARD_REQUIRE_KEY", "true").strip().lower() not in ("0", "false", "no")
 
 
-def _configured_model(provider):
-    """The model this provider will use, or None if it is not set up (the route then answers 503)."""
+def _configured_billing(provider):
+    """Snapshot the configured model and mode before sending the request."""
     from app.governance import providers  # imported here, like users.known_providers()
 
     for entry in providers.list_providers():
-        if entry["name"] == provider:
-            return (entry["model"] or "") if entry["configured"] else None
-    return None
+        if entry["name"] == provider and entry["configured"]:
+            return entry["model"] or "", entry["billing_mode"] == "free"
+    return None, False
 
 
 class RequestLogMiddleware(BaseHTTPMiddleware):
@@ -64,6 +64,9 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
 
         user_name = None
         warning = None
+        budget = None
+        free = False
+        priced = True
         department = None
         if key_required():
             who = authenticate(request.headers.get("x-api-key"))
@@ -111,16 +114,6 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
                         status_code=503,
                         content={"detail": "The monthly budget could not be checked. Request not sent. Try again."},
                     )
-            if budget and budget["state"] == "exceeded":
-                self._safe_log(
-                    provider, user_name, 429, b"", started,
-                    f"Department '{who['department']}' used its monthly budget (${budget['limit']:.4f})",
-                    department=department,
-                )
-                return JSONResponse(
-                    status_code=429,
-                    content={"detail": f"Your department's monthly budget (${budget['limit']:.4f}) is used up. Ask an admin to raise it."},
-                )
             if budget and budget["state"] == "warning":
                 warning = f"{budget['percent']}% of the monthly budget is used"
 
@@ -128,22 +121,33 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
         # with or without API keys. A provider that is not set up is left to the route (503).
         if isinstance(provider, str) and provider.lower() in known_providers():
             try:
-                model = _configured_model(provider.lower())
-                priced = model is None or has_price(provider.lower(), model)
+                model, free = _configured_billing(provider.lower())
+                priced = free or model is None or has_price(provider.lower(), model)
             except Exception as exc:  # fail closed: never send a request whose price cannot be checked
                 logger.warning("Price check failed (%s)", type(exc).__name__)
                 self._safe_log(provider, user_name, 503, b"", started, "Price check error",
                                department=department)
                 return JSONResponse(status_code=503, content={"detail": "The price could not be checked. Request not sent. Try again."})
-            if not priced:
-                self._safe_log(provider, user_name, 403, b"", started,
-                               f"No price set for '{provider.lower()}' model '{model}'",
-                               department=department)
-                return JSONResponse(
-                    status_code=403,
-                    content={"detail": f"No price is set for model '{model}' of '{provider.lower()}'. "
-                                       "Ask an admin to set its price (0 for a free local model)."},
-                )
+
+        if not free and budget and budget["state"] == "exceeded":
+            self._safe_log(
+                provider, user_name, 429, b"", started,
+                f"Department '{who['department']}' used its monthly budget (${budget['limit']:.4f})",
+                department=department,
+            )
+            return JSONResponse(
+                status_code=429,
+                content={"detail": f"Your department's monthly budget (${budget['limit']:.4f}) is used up. Ask an admin to raise it."},
+            )
+        if not priced:
+            self._safe_log(provider, user_name, 403, b"", started,
+                           f"No price set for '{provider.lower()}' model '{model}'",
+                           department=department)
+            return JSONResponse(
+                status_code=403,
+                content={"detail": f"No price is set for model '{model}' of '{provider.lower()}'. "
+                                   "Ask an admin to set its price or select Free tier."},
+            )
 
         # Step 7: security filter (runs even when API keys are switched off).
         prompt = payload.get("prompt") if isinstance(payload, dict) else None
@@ -187,7 +191,7 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
 
         response = await call_next(request)
         raw = b"".join([chunk async for chunk in response.body_iterator])
-        self._safe_log(provider, user_name, response.status_code, raw, started, department=department)
+        self._safe_log(provider, user_name, response.status_code, raw, started, department=department, free=free)
 
         headers = dict(response.headers)
         if warning:
@@ -201,17 +205,17 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
             media_type=response.media_type,
         )
 
-    def _safe_log(self, provider, user_name, status_code, raw, started, error=None, department=None):
+    def _safe_log(self, provider, user_name, status_code, raw, started, error=None, department=None, free=False):
         try:
             self._record(
                 provider, user_name, status_code, raw,
-                int((time.perf_counter() - started) * 1000), error, department=department,
+                int((time.perf_counter() - started) * 1000), error, department=department, free=free,
             )
         except Exception as exc:  # logging must never break a request
             logger.warning("Could not write request log (%s)", type(exc).__name__)
 
     @staticmethod
-    def _record(provider, user_name, status_code, raw, latency_ms, error=None, department=None):
+    def _record(provider, user_name, status_code, raw, latency_ms, error=None, department=None, free=False):
         try:
             data = json.loads(raw) if raw else {}
         except Exception:
@@ -227,8 +231,12 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
             error = detail if isinstance(detail, str) else "request failed"
 
         model = data.get("model") if ok else None
-        cost, price_version_id = quote_cost(model, usage.get("prompt_tokens"), usage.get("completion_tokens"),
-                              provider=data.get("provider", provider))
+        cost, price_version_id = None, None
+        if not free:
+            cost, price_version_id = quote_cost(
+                model, usage.get("prompt_tokens"), usage.get("completion_tokens"),
+                provider=data.get("provider", provider),
+            )
 
         init_db()
         log_request(
@@ -239,6 +247,7 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
             prompt_tokens=usage.get("prompt_tokens"),
             completion_tokens=usage.get("completion_tokens"),
             total_tokens=usage.get("total_tokens"),
+            billing_mode="free" if free and ok else "metered",
             cost_usd=cost,
             price_version_id=price_version_id,
             status_code=status_code,
