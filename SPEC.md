@@ -2,7 +2,7 @@
 
 Status: DRAFT v0.2.6 — Last reviewed: 2027-01-02
 
-Requirements are owned by the Milestone Owner (Min), as defined in `AGENTS.md` section 1. Changes to this file follow `AGENTS.md` section 10.
+Changes to this file are user decisions (Min or Jin, depending on who is the user), as defined in `AGENTS.md` section 1, and go in a `docs/` branch (never mixed with code).
 Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team decisions. AI agents must not decide them; they ask the user, and the team decides.
 
 ## 1. Overview
