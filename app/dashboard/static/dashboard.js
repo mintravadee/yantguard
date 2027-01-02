@@ -63,6 +63,7 @@ const ICONS = {
   leave: "M10 4H4v16h6 M15 8l4 4-4 4 M19 12H9",
   up: "M6 15l6-6 6 6",
   request: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M3 20v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v1 M19 8v6 M16 11h6",
+  history: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2",
   warning: "M12 4 2.8 20h18.4z M12 10v4 M12 17v.01",
   moon: "M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z",
   next: "M9 5l7 7-7 7",
@@ -213,7 +214,8 @@ function renderTodo() {
   $("badge-people").textContent = signups.length; $("badge-people").hidden = !signups.length;
   $("signup-count").textContent = signups.length; $("signup-count").hidden = !signups.length;
   const troubled = (providerData || []).map((p) => [p, providerState(p)]).filter(([, state]) => state[0] === "failed" || state[0] === "refused");
-  $("badge-providers").textContent = "!"; $("badge-providers").hidden = !noProvider && !troubled.length;
+  const prices = priceTodo();
+  $("badge-providers").textContent = "!"; $("badge-providers").hidden = !noProvider && !troubled.length && !prices.length;
   renderSetup();                  // the first-run card already asks for a missing provider, so it is not repeated below
 
   const box = $("todo"), active = document.activeElement;
@@ -225,8 +227,9 @@ function renderTodo() {
     const text = b.state === "exceeded" ? "has used up its budget, so its requests are refused" : "has used " + Math.floor(b.percent) + "% of its budget";
     rows.push(attentionRow("warning", b.department, text, button("Change limit", () => openLimitDialog(b.department, b.limit_exact ?? b.limit))));
   });
-  troubled.forEach(([p, [kind, words]]) => rows.push(attentionRow("warning", p.label, kind === "failed" ? "is not working: " + words.toLowerCase() : words === "No key" ? "has no key" : "has no price, so its cost is not counted",
+  troubled.forEach(([p, [kind, words]]) => rows.push(attentionRow("warning", p.label, kind === "failed" ? "is not working: " + words.toLowerCase() : words === "No key" ? "has no key" : "has no price, so its requests are blocked",
     button("Open", () => { openProvider = p.name; showTab("providers"); }))));
+  rows.push(...prices);
   const known = manageData && providerData && summaryData, open = rows.length + Math.max(0, signups.length - MAX_SIGNUP_ROWS - 1);
   box.replaceChildren(); box.classList.toggle("calm", !rows.length);
   box.hidden = !rows.length && (!known || !$("setup").hidden);      // never say "all good" before everything has loaded
@@ -761,8 +764,8 @@ async function load() {
     err.textContent = "Could not load the numbers: " + e.message; err.hidden = false;
   }
 }
-const TITLES = { overview: "Overview", usage: "Usage", security: "Security", log: "Request log", people: "People", providers: "Providers", settings: "Settings" };
-const MANAGE_PAGES = ["people", "providers", "settings"];
+const TITLES = { overview: "Overview", usage: "Usage", security: "Security", log: "Request log", people: "People", providers: "Providers", prices: "Price history", settings: "Settings" };
+const MANAGE_PAGES = ["people", "providers", "prices", "settings"];
 let currentTab = "overview";
 function showTab(name) {
   currentTab = name;
@@ -776,6 +779,7 @@ function showTab(name) {
   if (MANAGE_PAGES.includes(name)) loadManage();
   if (name === "settings") loadSettings();
   if (name === "log") loadLog();
+  if (name === "prices") loadPriceHistory();
   if (name === "overview") refreshAll();       // a budget or user may just have been changed on another page
   window.scrollTo(0, 0);
 }
@@ -1007,7 +1011,8 @@ function providerState(p) {
   return (t && t.ok) || answered ? ["good", "Working"] : ["untested", "Not tested yet"];
 }
 const providerUsers = (name) => (manageData ? manageData.departments.filter((d) => d.providers.includes(name)) : []);
-const priceText = (p) => p.price_in == null ? "Not set, so its cost is not counted" : "$" + p.price_in + " in, $" + p.price_out + " out per 1M tokens";
+const BUILT_IN_NOTE = " (built-in price, may be outdated)";
+const priceText = (p) => p.price_in == null ? "Not set, so requests are blocked" : "$" + p.price_in + " in, $" + p.price_out + " out per 1M tokens" + (p.price_source === "reference" ? " (synced price, estimated)" : p.price_source === "fallback" ? BUILT_IN_NOTE : "");
 function providerDetails(p) {
   const box = el("div", { class: "details-box" }), actions = el("div", { class: "inline" }), departments = manageData ? manageData.departments : [];
   actions.append(button("Test again", () => testProvider(p)), button("Change key", () => openProviderEdit(p, "key")), button("Model and price", () => openProviderEdit(p, "model")));
@@ -1075,7 +1080,7 @@ function showKnownPrice() {
   $("pv-in").placeholder = wizard.known ? known.in : ""; $("pv-out").placeholder = wizard.known ? known.out : "";
   if (known && exists && !$("pv-in").value && !$("pv-out").value) { $("pv-in").value = known.in; $("pv-out").value = known.out; }
   $("pv-unknown-box").hidden = !!known;
-  $("pv-price-note").textContent = wizard.known ? "Known price per 1M tokens. Leave empty to use it." : "Per 1M tokens, from the provider's price page. Without a price, its cost is not counted in budgets." + (wizard.preset.local ? " Enter 0 if it is free." : "");
+  $("pv-price-note").textContent = wizard.known ? "Known price per 1M tokens. Leave empty to use it." : "Per 1M tokens, from the provider's price page. Without a price, requests to this model are blocked." + (wizard.preset.local ? " Enter 0 if it is free." : "");
 }
 $("pv-model").addEventListener("input", showKnownPrice);
 $("pv-key").addEventListener("input", () => {
@@ -1099,6 +1104,7 @@ async function saveNewProvider() {
   if (!model) throw new Error("Choose a model.");
   if ((priceIn === null) !== (priceOut === null)) throw new Error("Enter both prices, or leave both empty.");
   if (priceIn === null && !wizard.known && !$("pv-unknown").checked) throw new Error("Enter the price, or tick that you do not know it yet.");
+  if (priceIn === null && !wizard.known && !await sure("Save " + model + " without a price? Its requests are blocked until you set one.", "Save without a price")) throw new Error("Not saved. Enter both prices first.");
   const r = await post("/providers", { name: $("pv-name").value.trim(), label: p.custom ? $("pv-name").value.trim() : p.local ? "Local model" : p.label, base_url: $("pv-url").value.trim() || null,
     model: model, api_key: $("pv-key").value.trim() || null, price_in: priceIn, price_out: priceOut, new: true });
   const chosen = [...$("pv-departments").querySelectorAll("input:checked")].map((x) => x.value);
@@ -1124,7 +1130,7 @@ async function openProviderEdit(p, part) {
   editedProvider = p; editPart = part; openDialog($("provider-edit-dialog"), $("form-provider-edit"), $("pe-error"));
   $("pe-title").textContent = (part === "key" ? "Change key: " : "Model and price: ") + p.label; $("pe-key-part").hidden = part !== "key"; $("pe-model-part").hidden = part === "key";
   $("pe-url-box").hidden = !p.base_url; $("pe-url").value = p.base_url || ""; $("pe-model").value = p.model || ""; $("pe-in").value = p.price_in == null ? "" : p.price_in; $("pe-out").value = p.price_out == null ? "" : p.price_out;
-  $("pe-price-note").textContent = "Per 1M tokens. Without a price, its cost is not counted in budgets."; $("pe-models").replaceChildren();
+  $("pe-price-note").textContent = "Per 1M tokens. Without a price, requests to this model are blocked."; $("pe-models").replaceChildren();
   if (part === "key") { $("pe-key").focus(); return; }
   $("pe-model").focus();
   try {                                            // the model names are a help, not needed to save
@@ -1138,8 +1144,9 @@ $("form-provider-edit").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const p = editedProvider, key = $("pe-key").value.trim(), priceIn = priceOrNull("pe-in"), priceOut = priceOrNull("pe-out");
   // A price nobody typed (from the built-in list) stays that way: sending it back would mark it as entered by an admin.
-  const untouched = $("pe-model").value.trim() === p.model && priceIn === p.price_in && priceOut === p.price_out && !["manual", "migration"].includes(p.price_source);
+  const untouched = $("pe-model").value.trim() === p.model && priceIn === p.price_in && priceOut === p.price_out && !OWN_PRICE.includes(p.price_source);
   if (editPart === "key" && !key && p.key_hint) { dialogError($("pe-error"), new Error("Paste the new key.")); return; }
+  if (editPart === "model" && priceIn === null && priceOut === null && !await sure("Save " + $("pe-model").value.trim() + " without a price? If it has no approved or built-in price, its requests are blocked until you set one.", "Save without a price")) return;
   try {
     await post("/providers", { name: p.name, label: p.label, base_url: p.base_url ? $("pe-url").value.trim() : null, model: $("pe-model").value.trim() || null, api_key: key || null, price_in: untouched ? null : priceIn, price_out: untouched ? null : priceOut, new: false });
     closeDialog($("provider-edit-dialog")); await testProvider(p); load();
@@ -1148,6 +1155,145 @@ $("form-provider-edit").addEventListener("submit", async (ev) => {
 $("pe-cancel").addEventListener("click", () => closeDialog($("provider-edit-dialog")));
 $("provider-edit-dialog").addEventListener("close", () => { $("pe-key").value = ""; $("pe-model").oninput = null; });
 
+// ---- model prices: one line for the model each provider uses; nothing changes until an admin approves it
+let priceData = null;
+const OTHER_MODELS = "https://models.litellm.ai/", OWN_PRICE = ["manual", "migration", "prices_json"];
+const SKIPPED = {
+  not_found: "was not found in the latest price sync. It may be retired, so check with the provider.",
+  zero: "has a price of 0 in the price list. It may be free or billed in another way, so check with the provider.",
+  incomplete: "has no complete price in the price list. Check with the provider.",
+  conflict: "has two different prices in the price list. Check with the provider.",
+};
+const syncedItems = () => (priceData ? priceData.items.filter((i) => i.in_use) : []);
+const rates = (x) => "$" + x.in + " in, $" + x.out + " out";
+const isMissing = (item) => item.state === "no_price" && !item.kept;
+async function decidePrice(item, what, body, done) {
+  if (!await act(() => post("/prices/" + item.id + "/" + what, body), done)) await loadManage();       // show what is true now
+}
+const sourceNote = (x) => OWN_PRICE.includes(x.source) ? " (your price)" : x.source === "fallback" ? BUILT_IN_NOTE : "";
+function changeTag(c, side) {                      // the colour is the size of the change, the sign is its direction
+  const text = c.percent == null ? "from $0" : /^[+-]0\.0$/.test(c.percent) ? c.percent[0] + "<0.1%" : c.percent + "%";
+  return el("span", { class: "price-change " + c.level }, text + " " + side);
+}
+function priceButtons(p, item, words) {            // use the synced price, or cancel it and go back
+  const own = item.state === "admin_price", waiting = item.state === "waiting", synced = !!item.live && item.live.source === "reference";
+  const next = { in: item.changes.input.new, out: item.changes.output.new }, shown = item.live ? item.live.version_id : null, buttons = [];
+  if (waiting) {                                   // an own price is never compared on the page
+    const line = el("span", { class: "price-line" }, "New " + rates(next));
+    for (const [kind, side] of [["input", "in"], ["output", "out"]]) if (item.changes[kind].flagged) line.append(" ", changeTag(item.changes[kind], side));
+    words.appendChild(line);
+  }
+  if (item.long_prompt && (waiting || synced)) words.appendChild(el("span", { class: "price-line" }, "Long prompts cost more than this."));
+  if (!synced || waiting || item.state === "rejected") buttons.push(button("Apply LiteLLM price", async () => {
+    const now = item.live ? rates(item.live) : "no price";
+    if (!waiting && !await sure((own ? "Stop using your own price for " + item.model + " and apply the LiteLLM price?" : "Apply the LiteLLM price for " + item.model + "?") +
+      (now === rates(next) ? " The price stays " + now + "." : " It changes from " + now + " to " + rates(next) + ".") + " You can go back at any time.", "Apply LiteLLM price")) return;
+    await decidePrice(item, "approve", { live_version_id: shown, replace_admin_price: own }, p.label + " now uses " + rates(next) + ".");
+  }, waiting ? "add" : ""));
+  if (waiting) buttons.push(button("Reject", () => decidePrice(item, "reject", {}, p.label + (item.live ? " keeps its price." : " still has no price, so its requests are blocked."))));
+  else if (synced) buttons.push(button("Stop using LiteLLM price", async () => {
+    const back = item.before;
+    if (await sure("Stop using the LiteLLM price for " + item.model + "? " + (back ? "It goes back from " + rates(item.live) + " to " + rates(back) + sourceNote(back) + "." : "It had no price before, so its requests will be blocked."), "Stop using LiteLLM price"))
+      await decidePrice(item, "cancel", { live_version_id: shown }, p.label + (back ? " now uses " + rates(back) + "." : " has no price now, so its requests are blocked."));
+  }));
+  return buttons;
+}
+function missingPrice(p, item, words) {
+  words.appendChild(el("span", { class: "price-line" }, "This model " + SKIPPED[item.skipped]));
+  const change = button("Change model or price", () => openProviderEdit(p, "model"));
+  if (!item.live) return [change];
+  return [button("Keep using", async () => {
+    if (await sure("Keep using " + item.model + "?\nThis model " + SKIPPED[item.skipped] + "\n\u2022 The cost may be wrong if the price has changed.\n\u2022 Requests may fail if the provider has retired this model.\nCurrent price: " + rates(item.live) + " per 1M tokens", "Keep using"))
+      await decidePrice(item, "keep", {}, p.label + " keeps its price. You will be reminded in 30 days.");
+  }), change];
+}
+function priceRow(p) {
+  const row = el("div", { class: "row" }), words = el("div", { class: "row-main" }), item = syncedItems().find((i) => i.provider === p.name);
+  words.append(el("strong", {}, p.model || "No model"), document.createTextNode(" " + p.label),
+    el("span", { class: "price-line" }, (p.price_in == null ? "Price: " : "Now ") + priceText(p) + (OWN_PRICE.includes(p.price_source) ? " (your price)" : "")));
+  row.appendChild(words);
+  if (item && item.changes.input) row.append(...priceButtons(p, item, words));
+  else if (item && isMissing(item)) row.append(...missingPrice(p, item, words));
+  return row;
+}
+function renderPrices() {
+  const box = $("m-prices"), d = priceData; box.replaceChildren();
+  $("price-synced").textContent = !d ? "" : d.synced_at ? "Last sync: " + ago(d.synced_at) + " by " + d.synced_by : "No sync yet";
+  if (!d) box.appendChild(el("p", { class: "status-exceeded" }, "Could not load the synced prices."));
+  box.append(...providerData.map(priceRow));
+  if (!providerData.length) box.appendChild(el("p", { class: "muted" }, "No AI provider yet."));
+  const more = el("p", { class: "note" });
+  more.appendChild(el("a", { href: OTHER_MODELS, target: "_blank", rel: "noopener noreferrer" }, "See other models")); box.appendChild(more);
+}
+function priceTodo() {                             // only the models in use, and nothing about an admin's own prices
+  if (!priceData || !priceData.synced_at) return [];
+  const items = syncedItems(), waiting = items.filter((i) => i.state === "waiting").length, open = () => button("Open", () => showTab("providers"));
+  const rows = items.filter((i) => isMissing(i) && i.live).map((i) => attentionRow("warning", i.model, "has no usable price in the latest sync", open()));   // without any price it is listed above as blocked
+  if (waiting) rows.unshift(attentionRow("providers", plural(waiting, "synced price"), waiting === 1 ? "is waiting for your review" : "are waiting for your review", open()));
+  if (priceData.stale) rows.push(attentionRow("warning", "Model prices", "were last synced more than 30 days ago", open()));
+  return rows;
+}
+$("sync-prices").addEventListener("click", async (ev) => {
+  const b = ev.currentTarget, words = b.textContent; b.disabled = true; b.textContent = "Syncing ...";
+  await act(() => post("/prices/sync"), "Prices synced. Nothing changes until you choose a synced price."); b.disabled = false; b.textContent = words;
+});
+
+// ---- price history: read only
+const HISTORY_ROWS = 25, priceLog = { data: null, column: 0, down: true, shown: HISTORY_ROWS };
+const priceCell = (x) => x ? rates(x) : "No price";
+const priceType = (c) => !c.new ? "-" : OWN_PRICE.includes(c.new.source) ? "Your price" : c.new.source === "reference" ? "Synced price" : "Built-in price";
+const priceOrder = (x) => x ? [Number(x.in), Number(x.out)] : [-1, -1];      // "no price" comes before $0
+const HISTORY = [                                  // title, what the cell shows, what it is sorted by
+  ["When", (c) => when(c.at), (c) => [Date.parse(c.at)]],
+  ["Model", (c) => c.model, (c) => [c.model, providerLabel(c.provider)]],
+  ["Old price", (c) => priceCell(c.old), (c) => priceOrder(c.old)],
+  ["New price", (c) => priceCell(c.new), (c) => priceOrder(c.new)],
+  ["Type", priceType, (c) => [priceType(c)]],
+  ["By", (c) => c.by || "-", (c) => [c.by || ""]],
+];
+function compareKeys(a, b) { for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; } return 0; }
+function historyRow(c) {
+  const row = el("tr");
+  HISTORY.forEach(([title, text]) => { const cell = el("td", {}, text(c)); if (title === "Model") cell.appendChild(el("small", {}, providerLabel(c.provider))); row.appendChild(cell); });
+  return row;
+}
+function historySince(period) {                     // in the time zone of this computer
+  if (period === "today") return new Date().setHours(0, 0, 0, 0);
+  return period ? Date.now() - Number(period) * 86400000 : -Infinity;
+}
+function renderPriceHistory() {
+  const box = $("price-history"), d = priceLog.data, q = $("history-search").value.trim().toLowerCase(); if (!d) return;
+  box.replaceChildren(); ["history-search", "history-period", "history-sort"].forEach((id) => { $(id).hidden = !d.changes.length; });
+  $("history-sort").value = priceLog.column ? "" : priceLog.down ? "newest" : "oldest";      // a column title can change the order too
+  if (!d.changes.length) { box.appendChild(emptyState("No price has been changed yet.")); return; }
+  const key = HISTORY[priceLog.column][2], way = priceLog.down ? -1 : 1, since = historySince($("history-period").value);
+  const found = d.changes.filter((c) => Date.parse(c.at) >= since && [c.model, providerLabel(c.provider), priceType(c), c.by || ""].some((x) => x.toLowerCase().includes(q)))
+    .sort((a, b) => way * compareKeys(key(a), key(b)) || Date.parse(b.at) - Date.parse(a.at));
+  if (!found.length) { box.appendChild(emptyAction("Nothing matches.", "Clear", () => { $("history-search").value = ""; $("history-period").value = ""; renderPriceHistory(); })); return; }
+  const scroll = el("div", { class: "scroll" }), table = el("table"), head = el("tr"), body = el("tbody"), thead = el("thead");
+  HISTORY.forEach(([title], i) => {
+    const cell = el("th", { scope: "col", "aria-sort": i !== priceLog.column ? "none" : priceLog.down ? "descending" : "ascending" }), sort = el("button", { type: "button" }, title);
+    sort.addEventListener("click", () => { priceLog.down = i === priceLog.column ? !priceLog.down : i === 0; priceLog.column = i; renderPriceHistory(); $("price-history").querySelectorAll("th button")[i].focus(); });
+    cell.appendChild(sort); head.appendChild(cell);
+  });
+  body.append(...found.slice(0, priceLog.shown).map(historyRow)); thead.appendChild(head); table.append(thead, body); scroll.appendChild(table); box.appendChild(scroll);
+  const more = el("div", { class: "more" }), left = found.length - priceLog.shown;
+  if (left > 0) more.appendChild(button("Show more", () => { priceLog.shown += HISTORY_ROWS; renderPriceHistory(); }));
+  more.appendChild(el("span", { class: "muted" }, int(Math.min(found.length, priceLog.shown)) + " of " + plural(found.length, "change") + (d.total > d.changes.length ? ". Only the newest " + int(d.changes.length) + " are listed." : "")));
+  box.appendChild(more);
+}
+async function loadPriceHistory() {
+  try {
+    const r = await fetch("/dashboard/api/price-history", { cache: "no-store" });
+    if (r.status === 401) { location.replace("/dashboard/login"); return; }
+    if (!r.ok) throw new Error("The server answered HTTP " + r.status + ".");
+    priceLog.data = await r.json(); renderPriceHistory();
+  } catch (e) { notify("Could not load the price history: " + e.message, false); }
+}
+$("history-search").addEventListener("input", () => { priceLog.shown = HISTORY_ROWS; renderPriceHistory(); });
+$("history-period").addEventListener("change", () => { priceLog.shown = HISTORY_ROWS; renderPriceHistory(); });
+$("history-sort").addEventListener("change", () => { priceLog.column = 0; priceLog.down = $("history-sort").value === "newest"; renderPriceHistory(); });
+
 async function loadManage() {
   try {
     const r = await fetch("/dashboard/api/manage", { cache: "no-store" });
@@ -1155,8 +1301,9 @@ async function loadManage() {
     if (!r.ok) throw new Error("The server answered HTTP " + r.status + ".");
     const d = await r.json();
     const pr = (await (await fetch("/dashboard/api/providers", { cache: "no-store" })).json()).providers;
-    manageData = d; providerData = pr;
-    renderDepartments(d); renderSignups(d); renderUsers(d); renderProviders(pr);
+    const prices = await fetch("/dashboard/api/prices", { cache: "no-store" });
+    manageData = d; providerData = pr; priceData = prices.ok ? await prices.json() : null;
+    renderDepartments(d); renderSignups(d); renderUsers(d); renderProviders(pr); renderPrices(); renderPriceHistory();
     renderTodo(); if (summaryData) renderModels(summaryData.by_model);      // now the provider names are known
     renderAdminActivity(d.actions);
   } catch (e) { notify("Could not load the management data: " + e.message, false); }

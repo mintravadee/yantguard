@@ -2,6 +2,7 @@ import sqlite3
 from contextlib import closing
 from decimal import Decimal
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.gateway import groq_client, openai_compat
@@ -52,13 +53,33 @@ def test_prefix_match_and_unknown_model():
     assert pricing.calculate_cost("openai/gpt-oss-20b", None, 10) is None
 
 
-def test_override_file(tmp_path, monkeypatch):
-    f = tmp_path / "prices.json"
-    f.write_text('{"my-model": [1.0, 2.0]}', encoding="utf-8")
-    monkeypatch.setattr(pricing, "OVERRIDE_FILE", f)
-    assert pricing.calculate_cost("my-model", 1_000_000, 1_000_000) == 3.0
-    f.write_text("not json", encoding="utf-8")  # broken file must not crash
-    assert pricing.calculate_cost("openai/gpt-oss-20b", 1_000_000, 0) == Decimal("0.075")
+@pytest.fixture
+def old_price_file(tmp_path, monkeypatch):
+    """A data/prices.json from an older version. Changing prices this way is retired (issue #18)."""
+    path = tmp_path / "data" / "prices.json"
+    path.parent.mkdir()
+    path.write_text('{"groq": {"test-model": [1, 2]}, "test-model": [1, 2]}', encoding="utf-8")
+    monkeypatch.setenv("YANTGUARD_HOME", str(tmp_path))
+    # Older code looked up the path once, at import, so the setting above is not enough to make it read this file.
+    monkeypatch.setattr(pricing, "OVERRIDE_FILE", path, raising=False)
+    return path
+
+
+def test_a_price_file_does_not_set_a_price(old_price_file):
+    assert not pricing.has_price("groq", "test-model")
+    assert pricing.quote_cost("test-model", 1_000_000, 0, provider="groq") == (None, None)
+
+
+def test_a_price_file_does_not_replace_the_price_of_an_administrator(old_price_file):
+    providers.save_provider("groq", model="test-model", api_key="fake-key", price_in="8", price_out="9")
+    assert pricing.calculate_cost("test-model", 1_000_000, 0, provider="groq") == 8
+    assert [v["source"] for v in pricing_versions.list_versions("groq", "test-model")] == ["manual"]
+
+
+def test_a_price_imported_earlier_stays_in_use(old_price_file):
+    imported = pricing_versions.create_version("groq", "test-model", "3", "4", source="prices_json",
+                                               effective_from=pricing_versions.now())
+    assert pricing.quote_cost("test-model", 1_000_000, 0, provider="groq") == (Decimal("3"), imported["id"])
 
 
 def test_cost_is_logged(monkeypatch):
@@ -77,9 +98,7 @@ def test_cost_is_logged(monkeypatch):
     assert cost == "0.000225000000"
 
 
-def test_gateway_logs_provider_specific_costs_for_shared_model(monkeypatch, tmp_path):
-    monkeypatch.setattr(pricing, "OVERRIDE_FILE", tmp_path / "prices.json")
-
+def test_gateway_logs_provider_specific_costs_for_shared_model(monkeypatch):
     async def fake_generate(config, prompt):
         return {
             "provider": config["name"],
@@ -139,8 +158,7 @@ def test_unknown_price_records_no_version():
     assert pricing.quote_cost("openai/gpt-oss-20b", None, 10, provider="groq") == (None, None)
 
 
-def _local_provider_without_price(monkeypatch, tmp_path, model="llama3"):
-    monkeypatch.setattr(pricing, "OVERRIDE_FILE", tmp_path / "prices.json")
+def _local_provider_without_price(monkeypatch, model="llama3"):
     calls = []
 
     async def fake_generate(config, prompt):
@@ -153,8 +171,8 @@ def _local_provider_without_price(monkeypatch, tmp_path, model="llama3"):
     return calls
 
 
-def test_model_without_price_is_blocked_before_the_provider_is_called(monkeypatch, tmp_path):
-    calls = _local_provider_without_price(monkeypatch, tmp_path)
+def test_model_without_price_is_blocked_before_the_provider_is_called(monkeypatch):
+    calls = _local_provider_without_price(monkeypatch)
     r = client.post("/api/gateway/request", json={"provider": "ollama", "prompt": "hi"})
     assert r.status_code == 403 and "price" in r.json()["detail"]
     assert calls == []
@@ -163,8 +181,8 @@ def test_model_without_price_is_blocked_before_the_provider_is_called(monkeypatc
     assert row[:3] == (403, None, None) and "No price" in row[3]   # never logged as $0
 
 
-def test_similar_model_price_cannot_authorize_a_gateway_request(monkeypatch, tmp_path):
-    calls = _local_provider_without_price(monkeypatch, tmp_path, model="test-model-001")
+def test_similar_model_price_cannot_authorize_a_gateway_request(monkeypatch):
+    calls = _local_provider_without_price(monkeypatch, model="test-model-001")
     pricing_versions.create_version("ollama", "test-model", "1", "2", effective_from=pricing_versions.now())
     pricing_versions.create_version("other", "test-model-001", "3", "4", effective_from=pricing_versions.now())
 
@@ -174,10 +192,10 @@ def test_similar_model_price_cannot_authorize_a_gateway_request(monkeypatch, tmp
     assert _logged() == [(None, None)]
 
 
-def test_model_without_price_is_blocked_with_api_keys_on(monkeypatch, tmp_path):
+def test_model_without_price_is_blocked_with_api_keys_on(monkeypatch):
     from app.governance import users
 
-    calls = _local_provider_without_price(monkeypatch, tmp_path)
+    calls = _local_provider_without_price(monkeypatch)
     monkeypatch.setenv("YANTGUARD_REQUIRE_KEY", "true")
     users.create_department("Engineering")
     users.create_user("alice", "Engineering")
@@ -187,10 +205,10 @@ def test_model_without_price_is_blocked_with_api_keys_on(monkeypatch, tmp_path):
     assert r.status_code == 403 and calls == []
 
 
-def test_unpriced_model_is_blocked_with_budget_remaining(monkeypatch, tmp_path):
+def test_unpriced_model_is_blocked_with_budget_remaining(monkeypatch):
     from app.governance import budgets, users
 
-    calls = _local_provider_without_price(monkeypatch, tmp_path)
+    calls = _local_provider_without_price(monkeypatch)
     monkeypatch.setenv("YANTGUARD_REQUIRE_KEY", "true")
     users.create_department("Engineering")
     users.create_user("alice", "Engineering")
@@ -209,8 +227,8 @@ def test_unpriced_model_is_blocked_with_budget_remaining(monkeypatch, tmp_path):
     assert _logged() == [(None, None)]
 
 
-def test_admin_price_of_zero_allows_a_free_local_model(monkeypatch, tmp_path):
-    calls = _local_provider_without_price(monkeypatch, tmp_path)
+def test_admin_price_of_zero_allows_a_free_local_model(monkeypatch):
+    calls = _local_provider_without_price(monkeypatch)
     providers.save_provider("ollama", base_url="http://localhost:11434/v1", model="llama3",
                             price_in=0, price_out=0)
     assert client.post("/api/gateway/request", json={"provider": "ollama", "prompt": "hi"}).status_code == 200
@@ -219,8 +237,8 @@ def test_admin_price_of_zero_allows_a_free_local_model(monkeypatch, tmp_path):
     assert _logged() == [("0.000000000000", used["id"])]
 
 
-def test_price_check_error_blocks_the_request_with_503(monkeypatch, tmp_path):
-    calls = _local_provider_without_price(monkeypatch, tmp_path)
+def test_price_check_error_blocks_the_request_with_503(monkeypatch):
+    calls = _local_provider_without_price(monkeypatch)
     providers.save_provider("ollama", base_url="http://localhost:11434/v1", model="llama3",
                             price_in=0, price_out=0)   # priced, so only the failing check can stop it
 

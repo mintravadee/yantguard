@@ -19,6 +19,7 @@
     <p class="nav-group">Manage</p>
     <button type="button" data-tab="people"><span data-icon="people"></span> People <span id="badge-people" class="badge" hidden></span></button>
     <button type="button" data-tab="providers"><span data-icon="providers"></span> Providers <span id="badge-providers" class="badge" hidden></span></button>
+    <button type="button" data-tab="prices"><span data-icon="history"></span> Price history</button>
     <button type="button" data-tab="settings"><span data-icon="settings"></span> Settings</button>
   </nav>
   <div class="account" id="account">
@@ -180,6 +181,34 @@
       <div class="card-head"><h2>AI providers</h2><button id="add-provider" type="button" class="add to-end">+ Add provider</button></div>
       <div id="m-providers"></div>
     </section>
+    <section class="card">
+      <div class="card-head"><h2>Model prices</h2><span id="price-synced" class="muted to-end"></span><button id="sync-prices" type="button">Sync prices</button></div>
+      <p class="muted note">Compares your prices with LiteLLM's public list. The list is not official, and no price changes until you choose a synced price.</p>
+      <div id="m-prices"></div>
+    </section>
+  </section>
+
+  <section id="tab-prices" class="tab" hidden>
+    <section class="card">
+      <div class="card-head"><p class="muted note">Every price change. Prices are USD per 1M tokens.</p>
+        <div class="log-filters">
+          <input id="history-search" type="search" placeholder="Search" aria-label="Search price history" maxlength="80">
+          <select id="history-period" aria-label="Period">
+            <option value="">All time</option>
+            <option value="today">Today</option>
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="365">Last 365 days</option>
+          </select>
+          <select id="history-sort" aria-label="Sort by date">
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="" hidden>By column</option>
+          </select>
+        </div>
+      </div>
+      <div id="price-history"></div>
+    </section>
   </section>
 
   <section id="tab-settings" class="tab" hidden>
@@ -321,7 +350,7 @@
         <label>Output price ($) <input id="pv-out" type="number" min="0" step="any"></label>
       </div>
       <p id="pv-price-note" class="muted note"></p>
-      <label class="tick" id="pv-unknown-box"><input id="pv-unknown" type="checkbox"> I do not know the price yet</label>
+      <label class="tick" id="pv-unknown-box"><input id="pv-unknown" type="checkbox"> I do not know the price yet (requests stay blocked until you set one)</label>
       <div class="who-can"><span class="muted">Who can use it</span><div id="pv-departments"></div></div>
     </div>
     <p id="pv-error" class="error" role="alert" hidden></p>
