@@ -38,9 +38,9 @@ One line per request, newest first and grouped by day: time, user, result, cost.
 
 ### Billing mode
 
-Choose **Metered** (default) or **Free tier** in the last step of **Add provider** or in **Model and price**. Check the account and model with the provider first. This setting only changes how YantGuard tracks costs. It cannot change the provider’s bill or enforce its quota.
+Choose **Metered** (default) or **Free tier** in the last step of **Add provider** or in **Model and price**. Check the account and model with the provider first. This setting only changes how YantGuard tracks costs. It cannot change the provider’s bill or enforce its quota. Choosing **Free tier** asks for confirmation, and the admin activity in Settings shows the mode each time a provider is saved.
 
-**Free tier** locks both price fields and hides LiteLLM actions for this model. Switching back before saving keeps the rates you typed. YantGuard records reported tokens and shows **No per-token cost**. The request adds nothing to department spending and is allowed even when the budget is used up. Access rules and security checks still apply. Previous charges stay in the monthly total.
+**Free tier** locks both price fields and hides LiteLLM actions for this model. Switching back before saving keeps the rates you typed. Changing the model goes back to **Metered**. YantGuard records reported tokens and shows **No per-token cost**. The request adds nothing to department spending and is allowed even when the budget is used up. Access rules and security checks still apply. Previous charges stay in the monthly total.
 
 ### Model prices
 - One line for each provider: the model it uses and the price in use per 1M tokens. **See other models** opens LiteLLM's public model list in a new tab.

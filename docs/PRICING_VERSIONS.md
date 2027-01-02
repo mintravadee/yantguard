@@ -22,9 +22,14 @@ write transactions allocate version numbers and prevent concurrent overlap.
 
 Price lookup requires an exact provider and model match after trimming whitespace
 and normalizing case. A model with a suffix needs its own price. The gateway
-blocks unpriced models with HTTP 403 before contacting the provider and records
-the cost and price version as unknown. Legacy Python callers can still omit the
-provider. Budgets and analytics continue reading the costs stored on requests.
+blocks unpriced metered models with HTTP 403 before contacting the provider and
+records the cost and price version as unknown. Legacy Python callers can still omit
+the provider. Budgets and analytics continue reading the costs stored on requests.
+
+Free tier models need no price. `free_tier_models` holds the free model of each
+provider, and `requests.billing_mode` records the mode of each request. A Free tier
+request keeps its token counts and has no cost or price version. Selecting Free tier
+does not end an existing price version, and earlier request costs do not change.
 
 ## Migration and rollback
 
@@ -92,12 +97,15 @@ an administrator keeps the price of a model the file has no usable price for.
 - Only Gemini, Groq, OpenAI, Mistral, DeepSeek, Together AI and OpenRouter at their
   own addresses are synced. Enter prices for gateways and other addresses by hand.
 - A second account that is given the offered rates keeps their source.
+- Free tier models are not synced. A decision sent from an old page is refused until
+  the model is set to Metered.
 
 ## Follow-up issues
 
-- #16 covers token normalization, cost arithmetic and billing configuration.
+- #16 covers token normalization and cost arithmetic.
 - #17 covers budget policies and pricing-version references in request audit logs.
 - #18 covers retrieved-price staging and approval, described under Synced prices,
   and the retirement of `data/prices.json`, described under Entering prices.
+- #41 covers the Metered and Free tier billing modes.
 
 Future currency choices and other PM decisions remain open.

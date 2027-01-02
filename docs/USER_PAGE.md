@@ -55,13 +55,13 @@ From source: `scripts\run_user.bat --server http://it-pc:8000`.
    at least 8 characters). An administrator approves the request and picks the department, then the
    employee signs in with email + password. A sign-in lasts 12 hours, stays in the app window only and
    ends on Sign out. Wrong passwords are rate limited (5 per email, then a short wait).
-2. **Chat.** Pick a provider (only the ones the department may use; the model is shown) and type a message
+2. **Chat.** Pick a provider (only the ones the department may use; the model is shown, and free ones say "Free tier") and type a message
    (up to 4000 characters). Enter sends, Shift+Enter adds a line. Answers appear as chat bubbles with the
    tokens used, and follow-up questions remember the earlier messages. **New chat** starts over.
 3. **See why something failed.** Blocked by the security filter, provider not allowed, budget used up,
    provider has no credit or is busy: each is shown in plain words, not as an HTTP code.
-4. **My usage.** This month's requests, tokens, cost and blocked requests, and the latest 20 requests. In each successful request, a reported token count of zero is shown as 0. Missing or invalid counts are unknown. The provider must report both input and output counts for the gateway to calculate an estimated cost.
-   The department's monthly budget is shown when the admin has set one.
+4. **My usage.** This month's requests, tokens, cost and blocked requests, and the latest 20 requests. In each successful request, a reported token count of zero is shown as 0. Missing or invalid counts are unknown. The provider must report both input and output counts for the gateway to calculate an estimated cost. Free tier requests show their tokens and "No per-token cost".
+   The department's monthly budget is shown when the admin has set one. When it is used up, Free tier models still work.
 
 **About the chat memory.** Conversations are saved, encrypted, on the company server (see "Saved chats"). The gateway takes one
 text per request, so each question is sent together with the latest earlier messages, trimmed to fit

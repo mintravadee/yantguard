@@ -44,7 +44,8 @@ governance code can be developed independently.
 | `api_keys` | Hashed keys (SHA-256), prefix for display, revoked flag |
 | `department_providers` | Which providers a department may use (default deny) |
 | `providers` | Providers the company set up: base URL, model, encrypted API key, optional prices |
-| `requests` | One row per gateway request: user, provider, model, tokens, status, latency |
+| `free_tier_models` | The model of a provider that an admin set to Free tier. No row means Metered |
+| `requests` | One row per gateway request: user, provider, model, tokens, billing mode, cost, status, latency |
 | `chats`, `chat_messages` | Saved YantChat conversations; titles, questions and answers are encrypted |
 
 Raw API keys are never stored, and the request log never holds message text. YantChat's saved chats do hold it:
