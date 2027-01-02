@@ -4,7 +4,7 @@ Open `/dashboard` (or the YantGuard desktop app). Files: `app/dashboard/static/`
 
 ## Pages (left menu)
 - **Monitor:** Overview, Usage (numbers for the period, departments, users, outcomes, models), Security (what the filter caught, editable filter rules, audit entries), Request log.
-- **Manage:** People (sign-up requests, users and API keys, email logins, departments, allowed providers and budgets), Providers (add, test, edit, remove AI providers), Settings (admins, sign-ups, employee app address, backup, admin activity).
+- **Manage:** People (sign-up requests, users and API keys, email logins, departments, allowed providers and budgets), Projects (who works together), Providers (add, test, edit, remove AI providers), Settings (admins, sign-ups, employee app address, backup, admin activity).
 - A red number on **People** counts waiting sign-up requests; **Providers** shows "!" when no AI provider is set up.
 
 ## Overview
@@ -29,6 +29,17 @@ One line per request, newest first and grouped by day: time, user, result, cost.
 - **+ Add user** asks for name, email and department. Yant Guard makes a random password (about 45 bits) and shows it once, in a message to copy and send privately. Only a hash is stored. Tick "This is a program" to get an API key instead; people do not need one.
 - Moving someone also moves what they already spent this month, because spending is counted by a person's current department.
 - **Departments:** people, allowed AI and budget on one line; open it to change them. "No AI allowed" means nobody there can ask anything. Taking a provider away asks first.
+- **Head of department:** open a user and press **Make head**. A department can have several heads. Someone who moves to another department stops being head. Heads approve or reject what employees share with the projects of their department; they do it in YantChat, under Shared.
+
+## Projects
+- A project has a name, one department and people from any department. Two projects cannot have the same name (capital letters do not count).
+- A line opens for **+ Add people**, **Rename**, **Delete** and removing people. Deleting a project does not delete anyone.
+- Someone whose access is turned off stays in the list, marked "Access turned off", and cannot be added to another project.
+- A project gives no extra rights to use AI; a person's own department still decides that. Employees see what is shared with their projects in YantChat, under Shared.
+- **Waiting for approval** appears when somebody shared a result: open it, read it, then Approve or Reject (with an optional reason for the author). The red number on Projects and "Needs attention" on the Overview count them. Approved results are inside their project, where they can be removed for everyone.
+- An admin can read what employees share, but never their private chats. A rejected result can be read only by its author.
+- Deleting a project also deletes its shared results.
+- Tables: `projects`, `project_members`, `department_heads`, `shared_results`. Code: `app/governance/projects.py`, `shared.py`, and `set_head()` in `users.py`.
 
 ## Providers
 - One line each: status, model, cost this month. Statuses: Working, No price set, Not tested yet, No key, and what the last test said (Key rejected, No credit left, Busy or out of quota, Model not found, Too slow, Cannot be reached, Not working). Failed tests and missing prices also show under Needs attention.

@@ -18,6 +18,7 @@
     <button type="button" data-tab="log"><span data-icon="log"></span> Request log</button>
     <p class="nav-group">Manage</p>
     <button type="button" data-tab="people"><span data-icon="people"></span> People <span id="badge-people" class="badge" hidden></span></button>
+    <button type="button" data-tab="projects"><span data-icon="projects"></span> Projects <span id="badge-projects" class="badge" hidden></span></button>
     <button type="button" data-tab="providers"><span data-icon="providers"></span> Providers <span id="badge-providers" class="badge" hidden></span></button>
     <button type="button" data-tab="settings"><span data-icon="settings"></span> Settings</button>
   </nav>
@@ -174,6 +175,18 @@
     </section>
   </section>
 
+  <section id="tab-projects" class="tab" hidden>
+    <section id="results-card" class="card" hidden>
+      <h2>Waiting for approval <span id="result-count" class="count"></span> <button type="button" class="hint" data-hint="After you approve, everyone in the project can read it. A head of the department can also decide, in YantChat." aria-label="Help: waiting for approval">?</button></h2>
+      <div id="m-results"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Projects <button type="button" class="hint" data-hint="A project is a group of people who share AI results. It belongs to one department, and members can come from any department." aria-label="Help: projects">?</button></h2><button id="add-project" type="button" class="add to-end">+ Add project</button></div>
+      <div id="m-projects"></div>
+    </section>
+  </section>
+
   <section id="tab-providers" class="tab" hidden>
     <section class="card">
       <div class="card-head"><h2>AI providers</h2><button id="add-provider" type="button" class="add to-end">+ Add provider</button></div>
@@ -265,6 +278,37 @@
     <label>Name <input id="new-department" type="text" maxlength="60" required></label>
     <p id="dept-error" class="error" hidden></p>
     <div class="row-form"><button type="submit" class="add">Add</button><button id="dept-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="project-dialog">
+  <form id="form-project" novalidate>
+    <h3 class="flush" id="project-title">Add project</h3>
+    <label>Name <input id="project-name" type="text" maxlength="60" autocomplete="off"></label>
+    <label id="project-dept-box">Department <select id="project-dept"></select></label>
+    <p id="project-error" class="error" role="alert" hidden></p>
+    <div class="row-form"><button id="project-save" type="submit" class="add">Add project</button><button id="project-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="members-dialog">
+  <form id="form-members" novalidate>
+    <h3 class="flush">Add people to <span id="members-title"></span></h3>
+    <input id="members-search" type="search" placeholder="Search name or department" aria-label="Search people" maxlength="80" autocomplete="off">
+    <div id="members-list" class="pick-list"></div>
+    <p id="members-error" class="error" role="alert" hidden></p>
+    <div class="row-form"><button id="members-save" type="submit" class="add">Add</button><button id="members-cancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="result-dialog" class="wide">
+  <form id="form-result" novalidate>
+    <h3 class="flush" id="result-title"></h3>
+    <p class="muted note" id="result-about"></p>
+    <div class="result-text"><strong id="result-question"></strong><div id="result-answer"></div></div>
+    <label id="result-reason-box">Reason, if you reject (optional) <input id="result-reason" type="text" maxlength="200" autocomplete="off"></label>
+    <p id="result-error" class="error" role="alert" hidden></p>
+    <div class="row-form"><button id="result-approve" type="button" class="add">Approve</button><button id="result-reject" type="button" class="danger">Reject</button><button id="result-remove" type="button" class="danger">Remove</button><button id="result-close" type="button">Close</button></div>
   </form>
 </dialog>
 

@@ -8,6 +8,8 @@ copy of the database alone cannot be read. Without that key the chats are lost: 
 Questions and titles go through the security filter before they are encrypted, so a value the filter knows (an email,
 a card number) is never saved. Answers are saved as they are.
 Limits keep the database small: 200 chats per person (the least recently used go first), 400 messages per chat.
+A chat can be started from a shared result (see shared.py): it then holds a private copy of that question and answer,
+and remembers whose result it was (based_on) and which answer is the copy (copied_answer).
 A chat is deleted KEEP_DAYS days after its last message; the page warns the owner WARN_DAYS days before.
 """
 import logging
@@ -123,7 +125,7 @@ def _own_chat(conn, uid: int, chat_id):
         chat_id = int(chat_id)
     except (TypeError, ValueError):
         raise ChatError("Chat not found.", 404) from None
-    row = conn.execute("SELECT id, title FROM chats WHERE id = ? AND user_id = ?", (chat_id, uid)).fetchone()
+    row = conn.execute("SELECT id, title, based_on, copied_answer FROM chats WHERE id = ? AND user_id = ?", (chat_id, uid)).fetchone()
     if row is None:
         raise ChatError("Chat not found.", 404)
     return row
@@ -146,12 +148,38 @@ def get_chat(user: str, chat_id) -> dict:
         uid = _user_id(conn, user)
         chat = _own_chat(conn, uid, chat_id)
         rows = conn.execute(
-            "SELECT role, content, provider, model, tokens, created_at FROM chat_messages WHERE chat_id = ? ORDER BY id",
+            "SELECT id, role, content, provider, model, tokens, created_at FROM chat_messages WHERE chat_id = ? ORDER BY id",
             (chat["id"],)).fetchall()
     title, messages = _decrypt(chat["title"]), [{**dict(r), "content": _decrypt(r["content"])} for r in rows]
     if title is None or any(m["content"] is None for m in messages):
         raise ChatError("This chat cannot be opened because its key is missing. Ask your administrator.", 409)
-    return {"id": chat["id"], "title": title, "messages": messages}
+    for m in messages:
+        m["copied"] = m["id"] == chat["copied_answer"]
+    return {"id": chat["id"], "title": title, "based_on": chat["based_on"], "messages": messages}
+
+
+def _new_chat(conn, uid: int, title: str, based_on: str | None = None) -> int:
+    """An empty chat. The least recently used ones above the limit are deleted."""
+    chat_id = conn.execute("INSERT INTO chats (user_id, title, based_on) VALUES (?, ?, ?)",
+                           (uid, _encrypt(_title(title)), based_on)).lastrowid
+    old = conn.execute("SELECT id FROM chats WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT -1 OFFSET ?",
+                       (uid, MAX_CHATS)).fetchall()
+    for r in old:
+        conn.execute("DELETE FROM chat_messages WHERE chat_id = ?", (r["id"],))
+        conn.execute("DELETE FROM chats WHERE id = ?", (r["id"],))
+    return chat_id
+
+
+def start_from_result(user: str, title: str, question: str, answer: str, author: str) -> int:
+    """A new private chat that begins with a copy of a shared result. shared.use() checks who may do this."""
+    title, question, answer = _mask(title, question, answer)  # with the rules of today
+    with get_conn() as conn:
+        chat_id = _new_chat(conn, _user_id(conn, user), title, author)
+        conn.execute("INSERT INTO chat_messages (chat_id, role, content) VALUES (?, 'user', ?)", (chat_id, _encrypt(question)))
+        copy = conn.execute("INSERT INTO chat_messages (chat_id, role, content) VALUES (?, 'assistant', ?)",
+                            (chat_id, _encrypt(answer))).lastrowid
+        conn.execute("UPDATE chats SET copied_answer = ? WHERE id = ?", (copy, chat_id))
+    return chat_id
 
 
 def save_exchange(user: str, chat_id, title, question: str, answer: str,
@@ -168,13 +196,7 @@ def save_exchange(user: str, chat_id, title, question: str, answer: str,
     with get_conn() as conn:
         uid = _user_id(conn, user)
         if chat_id in (None, "", 0):
-            cur = conn.execute("INSERT INTO chats (user_id, title) VALUES (?, ?)", (uid, _encrypt(_title(title or question))))
-            chat_id = cur.lastrowid
-            old = conn.execute("SELECT id FROM chats WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT -1 OFFSET ?",
-                               (uid, MAX_CHATS)).fetchall()
-            for r in old:
-                conn.execute("DELETE FROM chat_messages WHERE chat_id = ?", (r["id"],))
-                conn.execute("DELETE FROM chats WHERE id = ?", (r["id"],))
+            chat_id = _new_chat(conn, uid, title or question)
         else:
             chat_id = _own_chat(conn, uid, chat_id)["id"]
             if replace_last:
@@ -192,6 +214,14 @@ def save_exchange(user: str, chat_id, title, question: str, answer: str,
                       int(tokens) if isinstance(tokens, (int, float)) and tokens >= 0 else None))
         conn.execute("UPDATE chats SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?", (chat_id,))
     return chat_id
+
+
+def last_answer_id(user: str, chat_id) -> int | None:
+    """The page needs it to share the answer that was just saved."""
+    init_db()
+    with get_conn() as conn:
+        chat = _own_chat(conn, _user_id(conn, user), chat_id)
+        return conn.execute("SELECT MAX(id) FROM chat_messages WHERE chat_id = ? AND role = 'assistant'", (chat["id"],)).fetchone()[0]
 
 
 def rename_chat(user: str, chat_id, title) -> str:

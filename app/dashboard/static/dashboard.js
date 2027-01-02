@@ -55,6 +55,7 @@ const ICONS = {
   log: "M9 6h11 M9 12h11 M9 18h11 M4 6h1 M4 12h1 M4 18h1",
   people: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M3 20v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v1 M16 4.3a3.5 3.5 0 0 1 0 6.4 M18 14.5a5 5 0 0 1 3 4.5v1",
   providers: "M9 3v5 M15 3v5 M6 8h12v3a6 6 0 0 1-12 0z M12 17v4",
+  projects: "M3 6h6l2 2h10v11H3z",
   settings: "M4 7h9 M17 7h3 M4 17h3 M11 17h9 M15 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M9 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
   shield: "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z",
   chat: "M4 5h16v11H10l-5 4v-4H4z",
@@ -212,6 +213,8 @@ function renderTodo() {
   const noProvider = !!providerData && !providerData.some((p) => p.configured);
   $("badge-people").textContent = signups.length; $("badge-people").hidden = !signups.length;
   $("signup-count").textContent = signups.length; $("signup-count").hidden = !signups.length;
+  const results = manageData ? manageData.shared.filter((r) => r.status === "waiting").length : 0;
+  $("badge-projects").textContent = results; $("badge-projects").hidden = !results;
   const troubled = (providerData || []).map((p) => [p, providerState(p)]).filter(([, state]) => state[0] === "failed" || state[0] === "refused");
   $("badge-providers").textContent = "!"; $("badge-providers").hidden = !noProvider && !troubled.length;
   renderSetup();                  // the first-run card already asks for a missing provider, so it is not repeated below
@@ -220,6 +223,7 @@ function renderTodo() {
   if (active && active.tagName === "SELECT" && box.contains(active)) return;     // do not close a list someone is choosing from
   const rows = signups.slice(0, MAX_SIGNUP_ROWS).map(signupRow);
   if (signups.length > MAX_SIGNUP_ROWS) rows.push(attentionRow("request", plural(signups.length - MAX_SIGNUP_ROWS, "more request"), "waiting", button("Open People", () => showTab("people"))));
+  if (results) rows.push(attentionRow("request", plural(results, "shared result"), results === 1 ? "is waiting for approval" : "are waiting for approval", button("Open Projects", () => showTab("projects"))));
   if (summaryData && !summaryData.filter_on) rows.unshift(attentionRow("warning", "The security filter", "is off, so nothing is being checked", button("How to fix", () => showTab("security"))));
   budgets.filter((b) => b.state === "exceeded" || b.state === "warning").sort((a, b) => b.percent - a.percent).forEach((b) => {
     const text = b.state === "exceeded" ? "has used up its budget, so its requests are refused" : "has used " + Math.floor(b.percent) + "% of its budget";
@@ -697,8 +701,8 @@ async function load() {
     err.textContent = "Could not load the numbers: " + e.message; err.hidden = false;
   }
 }
-const TITLES = { overview: "Overview", usage: "Usage", security: "Security", log: "Request log", people: "People", providers: "Providers", settings: "Settings" };
-const MANAGE_PAGES = ["people", "providers", "settings"];
+const TITLES = { overview: "Overview", usage: "Usage", security: "Security", log: "Request log", people: "People", projects: "Projects", providers: "Providers", settings: "Settings" };
+const MANAGE_PAGES = ["people", "projects", "providers", "settings"];
 let currentTab = "overview";
 function showTab(name) {
   currentTab = name;
@@ -836,11 +840,15 @@ async function turnOff(u) {
   if (!await sure("Turn off access for " + u.user + "? They are refused from now on. Nothing is deleted.", "Turn off access")) return;
   act(() => post("/users/" + enc(u.user) + "/active", { active: false }), u.user + " has no access now.");
 }
+async function setHead(u) {
+  if (u.head && !await sure("Remove " + u.user + " as head of " + u.department + "?", "Remove as head")) return;
+  act(() => post("/users/" + enc(u.user) + "/head", { head: !u.head }), u.user + (u.head ? " is no longer head of " : " is head of ") + u.department + " now.");
+}
 function userDetails(u) {
   const box = el("div", { class: "details-box" }), actions = el("div", { class: "inline" });
   if (u.active) {
     actions.append(u.email ? button("Reset password", () => resetPassword(u)) : button("Set up sign-in", () => openLoginDialog(u.user)),
-      button("Change department", () => openMoveDialog(u)), button("Turn off access", () => turnOff(u), "danger"));
+      button("Change department", () => openMoveDialog(u)), button(u.head ? "Remove as head" : "Make head", () => setHead(u)), button("Turn off access", () => turnOff(u), "danger"));
   } else actions.append(button("Turn on access", () => act(() => post("/users/" + enc(u.user) + "/active", { active: true }), u.user + " has access again."), "add"));
   box.append(actions, el("p", { class: "muted" }, u.last_used ? "Last used AI " + ago(u.last_used) : "Has not used AI yet"));
 
@@ -866,7 +874,7 @@ function renderUsers(d) {
   }
   found.slice(0, people.all ? found.length : MAX_USER_ROWS).forEach((u) => {
     const state = el("span", { class: "state " + (u.active ? "status-ok" : "muted") }, u.active ? "Active" : "Turned off");
-    box.append(...openRow([named(u.user, u.email || (u.active_keys ? "API key only" : "No sign-in yet")), el("span", {}, u.department), state], people.user === u.user,
+    box.append(...openRow([named(u.user, u.email || (u.active_keys ? "API key only" : "No sign-in yet")), el("span", {}, u.department + (u.head ? " (head)" : "")), state], people.user === u.user,
       () => { people.user = people.user === u.user ? null : u.user; people.more = false; renderUsers(manageData); refocus(box, u.user); }, () => userDetails(u), "user-row"));
   });
   if (found.length > MAX_USER_ROWS) {
@@ -892,6 +900,8 @@ function departmentDetails(dep, count, providers) {
       tick.addEventListener("change", () => setAccess(dep, p, tick.checked, count)); label.append(tick, document.createTextNode(" " + providerLabel(p))); return label;
     })));
   }
+  const heads = manageData.users.filter((u) => u.head && u.department === dep.name).map((u) => u.user);
+  box.appendChild(detailLine("Head", heads.length ? heads.join(", ") : "Nobody yet. Choose someone under Users."));
   box.appendChild(detailLine("Monthly limit", dep.budget == null ? "No limit. Spent " + money(dep.spent_exact ?? dep.spent) + " this month." : money(dep.spent_exact ?? dep.spent) + " of " + money(dep.budget_exact ?? dep.budget) + " used this month",
     button(dep.budget == null ? "Set limit" : "Edit", () => openLimitDialog(dep.name, dep.budget_exact ?? dep.budget))));
   return box;
@@ -915,6 +925,112 @@ function renderDepartments(d) {
 }
 $("user-search").addEventListener("input", () => { if (manageData) renderUsers(manageData); });
 $("user-dept").addEventListener("change", () => { if (manageData) renderUsers(manageData); });
+
+// ---- projects page
+let openProject = null, editedProject = null, picked = new Set();
+function memberRow(p, m) {
+  const row = el("div", { class: "member" }), head = manageData.users.some((u) => u.user === m.user && u.head);
+  const words = named(m.user, m.department + (head ? " (head)" : "") + (m.active ? "" : ". Access turned off")); words.classList.add("row-main");
+  row.append(words, button("Remove", async () => {
+    if (await sure("Remove " + m.user + " from " + p.name + "?", "Remove")) act(() => post("/projects/" + p.id + "/members/remove", { user: m.user }), m.user + " is no longer in " + p.name + ".");
+  })); return row;
+}
+function resultRow(r) {
+  const row = el("div", { class: "member" }), words = named(r.title, r.author + ", " + ago(r.created_at)); words.classList.add("row-main");
+  row.append(words, button("Open", () => openResult(r.id))); return row;
+}
+function projectDetails(p) {
+  const shared = manageData.shared.filter((r) => r.project_id === p.id), done = shared.filter((r) => r.status === "approved");
+  const box = el("div", { class: "details-box" }), actions = el("div", { class: "inline" });
+  actions.append(button("+ Add people", () => openMembersDialog(p), "add"), button("Rename", () => openProjectDialog(p)), button("Delete", async () => {
+    if (await sure("Delete the project " + p.name + "? " + (shared.length ? "Its " + plural(shared.length, "shared result") + " will be deleted too. " : "") + "The people in it are not deleted.", "Delete project")) act(() => post("/projects/" + p.id + "/delete"), p.name + " deleted.");
+  }, "danger"));
+  box.appendChild(actions);
+  if (p.members.length) box.append(...p.members.map((m) => memberRow(p, m))); else box.appendChild(el("p", { class: "muted" }, "Nobody is in this project yet."));
+  if (done.length) { const more = el("details"); more.append(el("summary", {}, plural(done.length, "shared result")), ...done.map(resultRow)); box.appendChild(more); }
+  return box;
+}
+// Admins read a shared result here before they decide. Private chats are never shown.
+let openedResult = null;
+function renderWaiting(list) {
+  const waiting = list.filter((r) => r.status === "waiting"); $("results-card").hidden = !waiting.length; $("result-count").textContent = waiting.length;
+  $("m-results").replaceChildren(...waiting.map((r) => {
+    const row = el("div", { class: "row" }), words = named(r.title, r.author + ", " + r.project + ", " + ago(r.created_at)); words.classList.add("row-main");
+    row.append(words, button("Open", () => openResult(r.id), "add")); return row;
+  }));
+}
+async function openResult(id) {
+  try {
+    const r = await fetch("/dashboard/api/shared/" + id, { cache: "no-store" }); if (r.status === 401) { location.replace("/dashboard/login"); return; }
+    const d = await r.json(); if (!r.ok) throw new Error(d.detail || "The server answered HTTP " + r.status + ".");
+    openedResult = d; const waiting = d.status === "waiting";
+    openDialog($("result-dialog"), $("form-result"), $("result-error"));
+    $("result-title").textContent = d.title; $("result-question").textContent = d.question; $("result-answer").textContent = d.answer;
+    $("result-about").textContent = d.author + ", " + d.project + (d.based_on ? ". Based on a result by " + d.based_on : "") + (waiting ? "" : ". Approved by " + d.decided_by);
+    $("result-approve").hidden = $("result-reject").hidden = $("result-reason-box").hidden = !waiting; $("result-remove").hidden = waiting; $("result-close").focus();
+  } catch (e) { notify(e.message, false); loadManage(); }
+}
+async function finishResult(path, body, text) {
+  try { await post("/shared/" + openedResult.id + path, body); closeDialog($("result-dialog")); notify(text, true); loadManage(); } catch (e) { dialogError($("result-error"), e); }
+}
+$("result-approve").addEventListener("click", () => finishResult("/decide", { approve: true }, "Approved. The project can see it now."));
+$("result-reject").addEventListener("click", () => finishResult("/decide", { approve: false, reason: $("result-reason").value.trim() }, "Rejected."));
+$("result-remove").addEventListener("click", async () => { if (await sure("Remove this shared result for everyone?", "Remove")) finishResult("/remove", {}, "Removed."); });
+$("result-close").addEventListener("click", () => closeDialog($("result-dialog")));
+$("form-result").addEventListener("submit", (ev) => ev.preventDefault());        // Enter in the reason decides nothing
+$("result-dialog").addEventListener("close", () => { ["result-title", "result-question", "result-answer"].forEach((x) => { $(x).textContent = ""; }); });
+function renderProjects(d) {
+  renderWaiting(d.shared);
+  const box = $("m-projects"); box.replaceChildren(); $("add-project").hidden = !d.departments.length;
+  if (!d.departments.length) { box.appendChild(emptyAction("A project needs a department first.", "Open People", () => showTab("people"))); return; }
+  if (!d.projects.length) { box.appendChild(emptyAction("No projects yet.", "+ Add project", () => openProjectDialog(null))); return; }
+  d.projects.forEach((p) => {
+    box.append(...openRow([named(p.name, p.members.length === 1 ? "1 person" : p.members.length + " people"), el("span", {}, p.department)], openProject === p.id,
+      () => { openProject = openProject === p.id ? null : p.id; renderProjects(manageData); refocus(box, p.name); }, () => projectDetails(p), "project-row"));
+  });
+}
+function openProjectDialog(p) {       // p = null: a new one
+  editedProject = p; openDialog($("project-dialog"), $("form-project"), $("project-error"));
+  $("project-title").textContent = p ? "Rename project" : "Add project"; $("project-save").textContent = p ? "Save" : "Add project";
+  $("project-dept-box").hidden = !!p; fillDepartments("project-dept", "", ""); $("project-name").value = p ? p.name : ""; $("project-name").focus();
+}
+function renderPicker() {
+  const p = editedProject, q = $("members-search").value.trim().toLowerCase(), list = $("members-list"), inside = new Set(p.members.map((m) => m.user));
+  const free = manageData.users.filter((u) => u.active && !inside.has(u.user)), found = free.filter((u) => (u.user + "\n" + u.department).toLowerCase().includes(q));
+  list.replaceChildren(...found.map((u) => {
+    const label = el("label", { class: "tick" }), tick = el("input", { type: "checkbox" }); tick.checked = picked.has(u.user);
+    tick.addEventListener("change", () => { if (tick.checked) picked.add(u.user); else picked.delete(u.user); countPicked(); });
+    label.append(tick, document.createTextNode(u.user), el("small", {}, u.department)); return label;
+  }));
+  if (!found.length) list.appendChild(el("p", { class: "muted" }, free.length ? "Nobody matches." : "Everyone is already in this project."));
+}
+function countPicked() { $("members-save").textContent = picked.size ? "Add " + (picked.size === 1 ? "1 person" : picked.size + " people") : "Add"; $("members-save").disabled = !picked.size; }
+function openMembersDialog(p) {
+  editedProject = p; picked = new Set(); $("members-title").textContent = p.name;
+  openDialog($("members-dialog"), $("form-members"), $("members-error")); renderPicker(); countPicked(); $("members-search").focus();
+}
+$("add-project").addEventListener("click", () => openProjectDialog(null));
+$("project-cancel").addEventListener("click", () => closeDialog($("project-dialog")));
+$("members-cancel").addEventListener("click", () => closeDialog($("members-dialog")));
+$("members-search").addEventListener("input", renderPicker);
+$("members-search").addEventListener("keydown", (ev) => { if (ev.key === "Enter") ev.preventDefault(); });      // Enter here searches, it does not save
+$("form-project").addEventListener("submit", async (ev) => {
+  ev.preventDefault(); const name = $("project-name").value.trim(), p = editedProject, save = $("project-save");
+  if (!name) { dialogError($("project-error"), new Error("Enter a name.")); $("project-name").focus(); return; }
+  save.disabled = true;       // a double click must not send it twice
+  try {
+    const r = await post(p ? "/projects/" + p.id + "/rename" : "/projects", p ? { name: name } : { name: name, department: $("project-dept").value });
+    closeDialog($("project-dialog")); if (!p) openProject = r.id; notify(p ? "Renamed." : "Project added. Now add people.", true); await loadManage();
+  } catch (e) { dialogError($("project-error"), e); } finally { save.disabled = false; }
+});
+$("form-members").addEventListener("submit", async (ev) => {
+  ev.preventDefault(); const p = editedProject, n = picked.size; if (!n) return;
+  $("members-save").disabled = true;
+  try {
+    await post("/projects/" + p.id + "/members", { users: [...picked] });
+    closeDialog($("members-dialog")); notify((n === 1 ? "1 person" : n + " people") + " added to " + p.name + ".", true); await loadManage();
+  } catch (e) { dialogError($("members-error"), e); countPicked(); }
+});
 
 // ---- AI providers
 const PRESETS = [
@@ -1092,7 +1208,7 @@ async function loadManage() {
     const d = await r.json();
     const pr = (await (await fetch("/dashboard/api/providers", { cache: "no-store" })).json()).providers;
     manageData = d; providerData = pr;
-    renderDepartments(d); renderSignups(d); renderUsers(d); renderProviders(pr);
+    renderDepartments(d); renderSignups(d); renderUsers(d); renderProjects(d); renderProviders(pr);
     renderTodo(); if (summaryData) renderModels(summaryData.by_model);      // now the provider names are known
     renderAdminActivity(d.actions);
   } catch (e) { notify("Could not load the management data: " + e.message, false); }
@@ -1171,6 +1287,10 @@ const ACTION_TEXT = {
   "added department": "added the department {d}", "added user": "added {d}", "approved sign-up": "approved a sign-up for {to}", "rejected sign-up": "rejected a sign-up request",
   "set login": "gave {d} a new sign-in", "removed login": "removed the email sign-in of {d}", "moved user": "moved {from} to {to}", "enabled user": "turned on access for {d}", "disabled user": "turned off access for {d}",
   "created key": "created an API key for {d}", "replaced key": "replaced the API keys of {d}", "revoked key": "cancelled the API key {d}...", "allowed provider": "allowed {d}", "blocked provider": "blocked {d}",
+  "made head": "made {d} head of department", "removed head": "removed {d} as head of department", "added project": "added the project {d}", "renamed project": "renamed the project {from} to {to}",
+  "approved result": "approved a shared result in {d}", "rejected result": "rejected a shared result in {d}", "removed result": "removed a shared result from {d}",
+  "head approved result": "{from} (head) approved a shared result in {to}", "head rejected result": "{from} (head) rejected a shared result in {to}", "head removed result": "{from} (head) removed a shared result from {to}",
+  "deleted project": "deleted the project {d}", "added to project": "added {from} to the project {to}", "removed from project": "removed {from} from the project {to}",
   "set budget": "set the limit of {d}", "removed budget": "removed the limit of {d}", "saved provider": "saved the provider {d}", "removed provider": "removed the provider {d}", "tested provider": "tested {d}",
   "changed security rule": "changed the filter: {d}", "added security rule": "added to the filter: {d}", "edited security rule": "edited in the filter: {d}", "deleted security rule": "deleted from the filter: {d}",
   "added admin": "added the admin {d}", "removed admin": "removed the admin {d}", "reset admin password": "reset the password of the admin {d}", "changed sign-up rules": "changed sign-ups: {d}", "made a backup": "made a backup",

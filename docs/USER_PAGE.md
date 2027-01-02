@@ -1,4 +1,4 @@
-# YantChat: the employees' app (v0.4.0)
+# YantChat: the employees' app (v0.5.0)
 
 Employees do not need the dashboard or any code. **YantChat** is what they use (the administrator uses **Yant Guard**). It shows the page **`/app`** (for example
 `http://127.0.0.1:8000/app`) and create an account and sign in with their email.
@@ -78,6 +78,28 @@ YantChat looks like a modern chat app: a sidebar (New chat, Chat / My usage, pro
 and a centred conversation. Answers are formatted (headings, lists, tables, code blocks with a Copy button), there is
 a typing indicator, a welcome screen with example prompts, and a dark / light theme that is remembered.
 Answers are built from text only (never HTML), so a reply cannot run anything. Links are shown as text.
+
+### Shared results
+- **Share** under a saved answer (only for members of a project): the person picks a project, checks the text and can change the title. Only that question and answer are shared, never the rest of the chat.
+- **The preview is exactly what is shared.** Title, question and answer go through the security filter first, so private data is already replaced, for example by `[EMAIL]`. When the filter would hide something else by the time they press Share, they must look again. When the filter fails, nothing is shared.
+- **Approval.** A head of the project's department (in YantChat) or an admin (in the dashboard) approves or rejects. Nobody approves their own result as a head.
+
+| Status | Who can open it |
+|---|---|
+| Waiting | The author, heads of the project's department, admins |
+| Approved | Also every active member of the project |
+| Rejected | Only the author, with the reason |
+
+- Somebody who leaves the project or is turned off loses access at once; what they shared stays, with their name. Authors can always open and remove their own results. A head or an admin can remove an approved one.
+- **Use in my chat** (on an approved result) starts a new private chat with a copy of that question and answer. The chat says "Based on a result by ..." and shows the copy as "Shared by ...". The AI gets it as earlier context, up to the gateway's prompt limit; a longer result is not sent and the page says so.
+- The copied answer cannot be shared again as one's own. A new answer from that chat can be shared, and then shows whose result it is based on.
+- The copy belongs to the person who made it and is deleted like any saved chat (30 days). It stays when the shared result is removed or they leave the project.
+- Shared results are encrypted like saved chats and stay until they are removed; the 30 days of saved chats do not apply. Deleting the chat does not remove them. Backups made earlier still contain a removed result.
+- **The author is told.** The red number on Shared also counts decisions the author has not seen; the result is marked "New". The page asks the server once a minute.
+- The Share window warns when a text is too long to be sent to the AI by "Use in my chat" (about 12,000 characters).
+- Limits: answers up to 20,000 characters, 500 waiting and approved results per project. The activity log keeps the project and who decided, never a title or text.
+- The text is taken from the person's saved chat. That chat is written by the YantChat page, so it shows what the author saved; it is not proof of what the AI said.
+- Endpoints: `GET /app/api/shared`, `GET .../preview/{message_id}`, `POST .../seen`, `GET .../{id}`, `POST /app/api/shared`, `POST .../{id}/decide`, `POST .../{id}/use`, `POST .../{id}/remove`. Rules: `app/governance/shared.py`.
 
 ### Saved chats
 Every answered question is saved on the company server (SQLite, `chats` and `chat_messages` tables), so chats survive

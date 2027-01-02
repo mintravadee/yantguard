@@ -51,6 +51,7 @@
     <button type="button" id="new-chat" class="new-chat">＋ New chat</button>
     <nav class="nav">
       <button type="button" id="nav-chat" class="nav-item active">Chat</button>
+      <button type="button" id="nav-shared" class="nav-item">Shared <span id="shared-badge" class="nav-badge" hidden></span></button>
       <button type="button" id="nav-usage" class="nav-item">My usage</button>
       <button type="button" id="nav-account" class="nav-item">Account</button>
     </nav>
@@ -76,6 +77,7 @@
     <header class="topbar">
       <button type="button" id="toggle-side" class="icon-btn" aria-label="Open the menu">☰</button>
       <span id="chat-title" class="chat-title">New chat</span>
+      <small id="based-on" class="muted" hidden></small>
     </header>
     <div id="budget" class="msg budget-note" hidden></div>
     <div id="expiry-note" class="msg budget-note" role="status" hidden></div>
@@ -116,6 +118,15 @@
       </form>
     </div>
 
+    <div id="view-shared" class="view usage" hidden>
+      <h2>Shared</h2>
+      <p id="shared-msg" class="msg" role="status" hidden></p>
+      <div id="shared-decide-box" hidden><h3>To approve</h3><div id="shared-decide"></div></div>
+      <h3>From my projects</h3>
+      <div id="shared-approved"></div>
+      <div id="shared-mine-box" hidden><h3>My shares</h3><div id="shared-mine"></div></div>
+    </div>
+
     <div id="view-account" class="view usage" hidden>
       <h2>Account</h2>
       <h3>Change password</h3>
@@ -145,6 +156,18 @@
   <h2 id="keep-title"></h2>
   <p id="keep-text"></p>
   <form method="dialog"><button type="submit" class="primary">OK</button></form>
+</dialog>
+<dialog id="share-dialog" class="keep-dialog share-dialog" aria-labelledby="share-heading">
+  <form id="form-share" class="account-form" novalidate>
+    <h2 id="share-heading">Share this answer</h2>
+    <p>Only this question and answer are shared, after a head or admin approves.</p>
+    <label>Project <select id="share-project"></select></label>
+    <label>Title <input id="share-title" type="text" maxlength="80" autocomplete="off"></label>
+    <div id="share-preview" class="share-text" tabindex="0" aria-label="What will be shared"></div>
+    <p id="share-long" class="msg" hidden>This is long. People can read it, but "Use in my chat" cannot send all of it to the AI.</p>
+    <p id="share-error" class="msg bad" role="alert" hidden></p>
+    <div class="row-buttons"><button type="submit" id="share-send" class="primary">Share</button><button type="button" id="share-cancel">Cancel</button></div>
+  </form>
 </dialog>
 <script src="/app/static/app.js"></script>
 </body>

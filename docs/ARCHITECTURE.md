@@ -24,7 +24,9 @@ governance code can be developed independently.
 |---|---|
 | `app/gateway/` | Provider clients, request and response schemas, error mapping |
 | `app/governance/db.py` | SQLite connection and schema |
-| `app/governance/users.py` | Departments, users, API keys, provider permissions |
+| `app/governance/users.py` | Departments, heads of department, users, API keys, provider permissions |
+| `app/governance/projects.py` | Projects and their members |
+| `app/governance/shared.py` | Shared results: who can share, approve, open and remove; masked and encrypted |
 | `app/governance/providers.py` | AI providers and their encrypted API keys (added in the dashboard) |
 | `app/gateway/openai_compat.py` | One adapter for any OpenAI-style API (OpenAI, Mistral, DeepSeek, local Ollama, ...) |
 | `app/governance/request_log.py` | Middleware: key check, permission check, logging |

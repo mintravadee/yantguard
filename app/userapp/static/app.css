@@ -147,3 +147,24 @@ button.danger.sure { background: var(--bad); color: #fff; }
 .keep-dialog h2 { margin: 0 0 8px; font-size: 18px; }
 .keep-dialog p { margin: 0; color: var(--text-2); }
 .chat-expiry { display: block; font-size: 11.5px; font-weight: 400; color: var(--warn); }
+
+/* ---------- shared results */
+#based-on { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-badge { float: right; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--bad); color: #fff; font-size: 11.5px; font-weight: 700; line-height: 20px; text-align: center; }
+.share-btn { display: none; }
+.can-share .share-btn { display: inline-block; }
+.share-dialog { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; }
+.share-dialog .account-form { max-width: none; }
+.share-dialog select { width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--page); color: var(--text); font: inherit; }
+.share-text { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); }
+.share-dialog .share-text p { margin: 0 0 10px; color: var(--text); }
+.share-dialog .share-text { max-height: 34vh; overflow-y: auto; }
+.share-question { margin: 0 0 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 600; }
+.row-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.row-buttons .primary { width: auto; margin: 0; }
+.shared-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 6px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; color: var(--text); text-align: left; }
+.shared-row:hover { background: var(--hover); border-color: var(--line); }
+.shared-row > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.shared-row small { display: block; color: var(--muted); font-size: 12.5px; }
+.shared-open { margin: 0 6px 14px; }
+.shared-open input { flex: 1 1 200px; min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--page); color: var(--text); font: inherit; }

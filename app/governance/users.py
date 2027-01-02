@@ -92,7 +92,7 @@ def set_user_active(user_name: str, active: bool) -> None:
 
 def move_user(user_name: str, department: str) -> str:
     """Put a user in another department. Returns the old one. Spending is counted by a person's current
-    department, so what they already spent this month moves with them."""
+    department, so what they already spent this month moves with them. A head of department stops being one."""
     init_db()
     with get_conn() as conn:
         row = conn.execute("""SELECT d.name AS department FROM users u JOIN departments d ON d.id = u.department_id
@@ -100,6 +100,28 @@ def move_user(user_name: str, department: str) -> str:
         if row is None:
             raise GovernanceError(f"Unknown user '{user_name}'.")
         conn.execute("UPDATE users SET department_id = ? WHERE name = ?", (_department_id(conn, department), user_name))
+        if row["department"] != department:
+            conn.execute("DELETE FROM department_heads WHERE user_id = (SELECT id FROM users WHERE name = ?)", (user_name,))
+    return row["department"]
+
+
+def set_head(user_name: str, head: bool) -> str:
+    """Make a user head of the department they are in, or undo it. A department may have several heads.
+    Returns the department."""
+    init_db()
+    with get_conn() as conn:
+        row = conn.execute("""SELECT u.id, u.is_active, u.department_id, d.name AS department
+                              FROM users u JOIN departments d ON d.id = u.department_id WHERE u.name = ?""",
+                           (user_name,)).fetchone()
+        if row is None:
+            raise GovernanceError(f"Unknown user '{user_name}'.")
+        if head and not row["is_active"]:
+            raise GovernanceError(f"Access is turned off for {user_name}. Turn it on first.")
+        if head:
+            conn.execute("INSERT OR REPLACE INTO department_heads (user_id, department_id) VALUES (?, ?)",
+                         (row["id"], row["department_id"]))
+        else:
+            conn.execute("DELETE FROM department_heads WHERE user_id = ?", (row["id"],))
     return row["department"]
 
 
@@ -139,6 +161,8 @@ def list_users():
                         WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS active_keys,
                       (SELECT group_concat(k.key_prefix, ', ') FROM api_keys k
                         WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS key_prefixes,
+                      EXISTS (SELECT 1 FROM department_heads h
+                               WHERE h.user_id = u.id AND h.department_id = u.department_id) AS head,
                       r.last_used AS last_used
                FROM users u JOIN departments d ON d.id = u.department_id
                LEFT JOIN (SELECT user_name, MAX(created_at) AS last_used FROM requests GROUP BY user_name) r

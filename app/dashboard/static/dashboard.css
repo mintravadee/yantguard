@@ -205,7 +205,8 @@ button.row:hover { background: var(--page); }
 /* ---- people: rows that open */
 .user-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 80px 18px; }
 .dept-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 130px 18px; }
-.user-row .icon, .dept-row .icon { color: var(--muted); }
+.project-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 18px; }
+.user-row .icon, .dept-row .icon, .project-row .icon { color: var(--muted); }
 .spent small { color: var(--muted); font-size: 12.5px; }
 .spent .bar { height: 6px; margin: 4px 0 0; }
 button.row[aria-expanded="true"] { background: var(--page); }
@@ -219,6 +220,16 @@ button.row[aria-expanded="true"] .icon { transform: rotate(90deg); }
 .detail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 0; }
 .detail-line + .detail-line { border-top: 1px solid var(--line); }
 .detail-line > .muted { flex: 0 0 96px; font-size: 13px; }
+.member { display: flex; align-items: center; gap: 12px; padding: 7px 0; }
+.member + .member { border-top: 1px solid var(--line); }
+#members-search { display: block; width: 100%; box-sizing: border-box; margin-top: 12px; padding: 8px 10px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.result-text { max-height: 45vh; overflow-y: auto; margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--page); white-space: pre-wrap; overflow-wrap: anywhere; }
+.result-text > div { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.pick-list { max-height: 260px; overflow-y: auto; margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; }
+form .pick-list .tick { display: flex; margin: 0; padding: 8px 12px; }
+.pick-list .tick + .tick { border-top: 1px solid var(--line); }
+.pick-list small { margin-left: auto; color: var(--muted); font-size: 12.5px; }
+.pick-list p { margin: 0; padding: 14px 12px; }
 .tick { display: inline-flex; align-items: center; gap: 6px; margin: 0 14px 0 0; }
 .tick input { width: auto; margin: 0; }
 form .tick { margin: 14px 0 0; }
@@ -287,7 +298,7 @@ dialog.wide { width: 520px; }
   .budget { grid-template-columns: minmax(70px, 1fr) minmax(50px, 1fr) 64px 72px; }
   .budget .amount { grid-column: 1 / -2; grid-row: 2; text-align: left; }
   .budget button { grid-column: -2; grid-row: 2; }
-  #tab-people > div, #tab-providers > div, #tab-security > div, #tab-usage > div, #tab-log > div, #tab-settings > div { overflow-x: auto; }
+  #tab-people > div, #tab-projects > div, #tab-providers > div, #tab-security > div, #tab-usage > div, #tab-log > div, #tab-settings > div { overflow-x: auto; }
 }
 
 /* ---- lists */

@@ -312,7 +312,7 @@ function updateContextNote() {
   n.hidden = omitted === 0;
   n.textContent = omitted ? "Older messages (" + omitted + ") are no longer sent to the AI, so it may not remember them. Start a new chat for a fresh start." : "";
 }
-function syncLastActions() { $("last-actions").hidden = busy || chat.length < 2; }
+function syncLastActions() { $("last-actions").hidden = busy || chat.length < 2 || chat.length <= copied; }   // a copied answer is not regenerated
 function setReplaceNext(v) { replaceNext = v; $("edit-banner").hidden = !v; updateContextNote(); }
 function filterNote(h) {
   if (!h) return "";
@@ -324,7 +324,7 @@ function lastBubble(cls) {
   return null;
 }
 
-let lastQuestion = "";
+let lastQuestion = "", copied = 0;        // copied: how many messages at the start came from a shared result
 
 function scrollDown() { const box = $("scroll"); box.scrollTop = box.scrollHeight; }
 function syncWelcome() { $("welcome").hidden = $("messages").children.length > 0; }
@@ -354,19 +354,20 @@ function bubble(kind, text, note, filter) {
 function growPrompt() { const t = $("prompt"); t.style.height = "auto"; t.style.height = Math.min(200, t.scrollHeight) + "px"; }
 function resetChat() {
   chat = []; $("messages").replaceChildren(); showAskError(""); $("prompt").value = ""; setCount();
-  $("chat-title").textContent = "New chat"; lastQuestion = ""; currentChatId = null; lastSaved = true; keepShown = false; growPrompt(); syncWelcome();
+  $("chat-title").textContent = "New chat"; lastQuestion = ""; currentChatId = null; lastSaved = true; keepShown = false; copied = 0; $("based-on").hidden = true; growPrompt(); syncWelcome();
   setReplaceNext(false); syncLastActions();
   if (typeof renderChatList === "function") renderChatList();
 }
 
 function showView(name) {
-  ["chat", "usage", "account"].forEach((v) => {
+  ["chat", "shared", "usage", "account"].forEach((v) => {
     $("view-" + v).hidden = v !== name; $("nav-" + v).classList.toggle("active", v === name);
   });
   $("sidebar").classList.remove("open");
-  if (name === "chat") $("prompt").focus();
+  if (name === "chat") { growPrompt(); $("prompt").focus(); }      // its height cannot be measured while hidden
 }
 $("nav-chat").addEventListener("click", () => showView("chat"));
+$("nav-shared").addEventListener("click", () => { say2("shared-msg", ""); newsShown = new Set(); showView("shared"); loadShared(); });
 $("nav-usage").addEventListener("click", () => { showView("usage"); loadUsage().catch(() => {}); });
 $("nav-account").addEventListener("click", () => showView("account"));
 $("toggle-side").addEventListener("click", () => $("sidebar").classList.toggle("open"));
@@ -472,6 +473,7 @@ function startRename(row, c) {
 }
 
 async function loadChats() {
+  loadShared();                 // keeps the red number and the Share buttons right
   try { chatList = (await call("/app/api/chats")).chats; } catch (e) { chatList = []; }
   renderChatList();
 }
@@ -482,9 +484,11 @@ async function openChat(id) {
     resetChat(); currentChatId = c.id; $("chat-title").textContent = c.title;
     c.messages.forEach((m) => {
       if (m.role === "user") bubble("me", m.content);
-      else bubble("ai", m.content, [m.provider, m.model, m.tokens != null ? m.tokens + " tokens" : ""].filter(Boolean).join(" · "));
+      else if (m.copied) { bubble("ai", m.content, "Shared by " + c.based_on); copied = 2; }
+      else bubble("ai", m.content, [m.provider, m.model, m.tokens != null ? m.tokens + " tokens" : ""].filter(Boolean).join(" · ")).querySelector(".meta").appendChild(shareButton(m.id));
       chat.push({ role: m.role, text: m.content });
     });
+    if (c.based_on) { $("based-on").textContent = "Based on a result by " + c.based_on; $("based-on").hidden = false; }
     setReplaceNext(false); syncLastActions(); updateContextNote();
     showView("chat"); renderChatList(); scrollDown();
   } catch (e) { showAskError(explain(e)); if (e.status === 404) loadChats(); }
@@ -497,6 +501,7 @@ async function saveExchange(question, r, replace) {
       provider: r.provider, model: r.model, tokens: r.usage?.total_tokens ?? null,
       replace_last: !!(replace && currentChatId && lastSaved) }) });
     currentChatId = out.chat_id; lastSaved = true;
+    const b = lastBubble("bubble ai"); if (b && out.answer_id) b.querySelector(".meta").appendChild(shareButton(out.answer_id));
   } catch (e) { lastSaved = false; showAskError("The answer is on your screen, but it was not saved. " + (e instanceof TypeError ? explain(e) : e.message)); }
   await loadChats();
 }
@@ -504,7 +509,7 @@ $("chat-search").addEventListener("input", renderChatList);
 
 $("signout").addEventListener("click", () => {
   if (inflight) inflight.abort();
-  const token = apiKey; apiKey = ""; store.set(""); resetChat(); chatList = []; $("chat-search").value = ""; renderChatList(); showSignIn("");
+  const token = apiKey; apiKey = ""; store.set(""); resetChat(); chatList = []; clearShared(); $("chat-search").value = ""; renderChatList(); showSignIn("");
   fetch("/app/api/logout", { method: "POST", headers: { "X-API-Key": token, "Content-Type": "application/json" } }).catch(() => {});
 });
 $("new-chat").addEventListener("click", () => { resetChat(); $("prompt").focus(); });
@@ -534,7 +539,8 @@ async function ask(question, replace) {
   const old = canReplace ? [lastBubble("bubble me"), lastBubble("bubble ai")].filter(Boolean) : [];
   old.forEach((b) => b.classList.add("replacing"));
   const meBubble = bubble("me", question); lastQuestion = question; lastReplace = canReplace;
-  if (!chat.length) { $("chat-title").textContent = question.length > 60 ? question.slice(0, 57) + "..." : question; showKeepDialog(); }
+  if (!chat.length) { $("chat-title").textContent = question.length > 60 ? question.slice(0, 57) + "..." : question; }
+  if (chat.length <= copied) showKeepDialog();        // the first own message of this chat
   $("prompt").value = ""; setCount(); growPrompt(); setReplaceNext(false);
   const waiting = bubble("ai wait", "Thinking ...");
   inflight = new AbortController(); setBusy(true);
@@ -579,6 +585,121 @@ $("edit-last").addEventListener("click", () => {
   $("prompt").value = chat[chat.length - 2].text; setCount(); growPrompt(); setReplaceNext(true); $("prompt").focus();
 });
 $("edit-cancel").addEventListener("click", () => { $("prompt").value = ""; setCount(); growPrompt(); setReplaceNext(false); });
+
+// ---------------------------------------------------------------- shared results
+// The server decides what somebody may see and do; this page only shows it.
+const SHARED_EVERY = 60000;      // look for something to approve, or a decision, once a minute
+let sharedTimer = 0, sharedData = null, openShared = null, shareMessage = null, shareCheck = "";
+const STATUS = { waiting: "Waiting for approval", approved: "Approved", rejected: "Rejected" };
+const day = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString(); };
+function clearShared() { clearInterval(sharedTimer); sharedTimer = 0; sharedData = null; openShared = null; ["decide", "approved", "mine"].forEach((x) => $("shared-" + x).replaceChildren()); $("shared-badge").hidden = true; $("messages").classList.remove("can-share"); }
+
+async function loadShared() {
+  const key = apiKey;
+  try {
+    const d = await call("/app/api/shared"); if (key !== apiKey) return;      // somebody else signed in meanwhile
+    sharedData = d;
+    if (!sharedTimer) sharedTimer = setInterval(() => { if (!document.hidden) loadShared(); }, SHARED_EVERY);
+  } catch (e) { if (key !== apiKey) return; if (e.status === 401) { clearInterval(sharedTimer); sharedTimer = 0; } if (!$("view-shared").hidden) say2("shared-msg", explain(e)); return; }
+  $("messages").classList.toggle("can-share", !!sharedData.projects.length);
+  const looking = !$("view-shared").hidden, n = sharedData.to_approve.length + (looking ? 0 : sharedData.news.length);
+  $("shared-badge").hidden = !n; $("shared-badge").textContent = n;
+  if (!looking) return;
+  if (sharedData.news.length) { sharedData.news.forEach((id) => newsShown.add(id)); call("/app/api/shared/seen", { method: "POST", body: "{}" }).catch(() => {}); }
+  if (!typingReason()) renderShared();             // do not take away what a head is writing
+}
+let newsShown = new Set();        // marked "New" until the person leaves the page
+function typingReason() { const i = $("shared-decide").querySelector("input"); return !!i && !!openShared && (i.value !== "" || document.activeElement === i); }
+function sharedBody(r) {
+  const box = el("div", { class: "share-text" }); box.append(el("p", { class: "share-question" }, r.question), renderMarkdown(r.answer)); return box;
+}
+function sharedRow(list, r, note) {
+  const holder = el("div"), id = list + r.id, open = openShared && openShared.id === id, row = el("button", { type: "button", class: "shared-row", "aria-expanded": String(!!open) });
+  const words = el("span", {}, r.title); words.appendChild(el("small", {}, [r.project, r.author, day(r.created_at)].join(" · ")));
+  row.appendChild(words); if (note) row.appendChild(el("span", { class: "muted" }, note));
+  row.addEventListener("click", async () => {
+    if (open) { openShared = null; renderShared(); return; }
+    try { openShared = { id, r: await call("/app/api/shared/" + r.id) }; say2("shared-msg", ""); } catch (e) { openShared = null; say2("shared-msg", e.message); loadShared(); }
+    renderShared();
+    const again = document.querySelector("#view-shared [aria-expanded=true]"); if (again) again.focus();
+  });
+  holder.appendChild(row); if (open) holder.appendChild(sharedDetails(openShared.r)); return holder;
+}
+function sharedDetails(r) {
+  const box = el("div", { class: "shared-open" }), actions = el("div", { class: "row-buttons" });
+  if (r.reason) box.appendChild(el("p", { class: "msg bad" }, "Reason: " + r.reason));
+  if (r.status === "approved" && r.decided_by) box.appendChild(el("p", { class: "muted note" }, "Approved by " + r.decided_by));
+  if (r.based_on) box.appendChild(el("p", { class: "muted note" }, "Based on a result by " + r.based_on));
+  box.appendChild(sharedBody(r));
+  const act = async (path, body, done) => {
+    actions.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+    try { await call("/app/api/shared/" + r.id + path, { method: "POST", body: JSON.stringify(body) }); say2("shared-msg", done, true); } catch (e) { say2("shared-msg", e.message); }
+    openShared = null; await loadShared();
+  };
+  if (r.can_decide) {
+    const reason = el("input", { type: "text", maxlength: "200", placeholder: "Reason, if you reject (optional)", "aria-label": "Reason" });
+    const yes = el("button", { type: "button", class: "primary" }, "Approve"), no = el("button", { type: "button", class: "danger" }, "Reject");
+    yes.addEventListener("click", () => act("/decide", { approve: true }, "Approved. The project can see it now."));
+    no.addEventListener("click", () => act("/decide", { approve: false, reason: reason.value }, "Rejected."));
+    actions.append(yes, reason, no);
+  } else {
+    if (r.status === "approved") {
+      const use = el("button", { type: "button", class: "primary" }, "Use in my chat");
+      use.addEventListener("click", async () => {
+        if (busy) { say2("shared-msg", "Wait for the answer in your open chat first."); return; }
+        use.disabled = true;
+        try { const out = await call("/app/api/shared/" + r.id + "/use", { method: "POST", body: "{}" }); await openChat(out.chat_id); await loadChats(); $("prompt").focus(); }
+        catch (e) { openShared = null; say2("shared-msg", e.message); loadShared(); }
+      });
+      actions.appendChild(use);
+    }
+    actions.appendChild(copyButton(() => r.answer));
+  }
+  if (r.can_remove) {
+    const del = el("button", { type: "button", class: "danger" }, "Remove"); let armed = 0;
+    del.addEventListener("click", () => {          // two clicks: the first only asks
+      if (!armed) { del.textContent = "Remove for everyone?"; del.classList.add("sure"); armed = setTimeout(() => { armed = 0; del.textContent = "Remove"; del.classList.remove("sure"); }, 3000); return; }
+      clearTimeout(armed); act("/remove", {}, "Removed.");
+    });
+    actions.appendChild(del);
+  }
+  box.appendChild(actions); return box;
+}
+function renderShared() {
+  const d = sharedData; if (!d) return;
+  $("shared-decide-box").hidden = !d.to_approve.length; $("shared-mine-box").hidden = !d.mine.length;
+  $("shared-decide").replaceChildren(...d.to_approve.map((r) => sharedRow("decide", r)));
+  $("shared-mine").replaceChildren(...d.mine.map((r) => sharedRow("mine", r, (newsShown.has(r.id) ? "New: " : "") + STATUS[r.status])));
+  $("shared-approved").replaceChildren(...d.approved.map((r) => sharedRow("approved", r)));
+  if (!d.approved.length) $("shared-approved").appendChild(el("p", { class: "muted" }, d.projects.length ? "Nothing is shared yet. Click Share under a good answer in one of your chats." : d.to_approve.length || d.mine.length ? "Nothing is shared yet." : "You are not in a project yet. Ask your administrator."));
+}
+
+function shareButton(messageId) {
+  const b = el("button", { type: "button", class: "mini share-btn" }, "Share"); b.addEventListener("click", () => openShare(messageId)); return b;
+}
+async function openShare(messageId) {
+  showAskError("");
+  try {
+    const p = await call("/app/api/shared/preview/" + messageId);
+    if (!p.projects.length) { showAskError("You are not in a project yet. Ask your administrator."); return; }
+    shareMessage = messageId; shareCheck = p.check; say2("share-error", "");
+    $("share-project").replaceChildren(...p.projects.map((x) => el("option", { value: x.id }, x.name)));
+    $("share-title").value = p.title; $("share-preview").replaceChildren(sharedBody(p).firstChild, renderMarkdown(p.answer));
+    $("share-long").hidden = !buildPrompt(" ".repeat(200), [{ role: "user", text: p.question }, { role: "assistant", text: p.answer }]).omitted;
+    $("share-dialog").showModal(); $("share-preview").scrollTop = 0; $("share-title").focus();
+  } catch (e) { showAskError(e instanceof TypeError ? explain(e) : e.message); }
+}
+$("share-cancel").addEventListener("click", () => $("share-dialog").close());
+$("share-dialog").addEventListener("close", () => { $("share-preview").replaceChildren(); $("share-title").value = ""; });
+$("form-share").addEventListener("submit", async (ev) => {
+  ev.preventDefault(); const b = $("share-send"), title = $("share-title").value.trim();
+  if (!title) { say2("share-error", "Type a title."); $("share-title").focus(); return; }
+  b.disabled = true;
+  try {
+    await call("/app/api/shared", { method: "POST", body: JSON.stringify({ message_id: shareMessage, project_id: Number($("share-project").value), title, check: shareCheck }) });
+    $("share-dialog").close(); showAskError("Sent for approval. You can follow it under Shared.", true); loadShared();
+  } catch (e) { say2("share-error", e instanceof TypeError ? explain(e) : e.message); } finally { b.disabled = false; }
+});
 
 // ---------------------------------------------------------------- my account
 $("forgot").addEventListener("click", (ev) => { ev.preventDefault(); $("forgot-note").hidden = !$("forgot-note").hidden; });

@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app.governance import accounts, admins, analytics, backup, budgets, providers, security, users
+from app.governance import accounts, admins, analytics, backup, budgets, projects, providers, security, shared, users
 from app.governance.users import GovernanceError
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -233,6 +233,32 @@ class ActiveIn(BaseModel):
     active: bool
 
 
+class HeadIn(BaseModel):
+    head: bool
+
+
+class ProjectIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    department: str = Field(min_length=1, max_length=60)
+
+
+class ProjectNameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class MembersIn(BaseModel):
+    users: list[str] = Field(max_length=projects.MAX_ADD)
+
+
+class DecideIn(BaseModel):
+    approve: bool
+    reason: str | None = Field(default=None, max_length=shared.MAX_REASON)
+
+
+class MemberIn(BaseModel):
+    user: str = Field(min_length=1, max_length=100)
+
+
 class AccessIn(BaseModel):
     department: str = Field(max_length=60)
     provider: str = Field(max_length=30)
@@ -303,6 +329,8 @@ def manage_overview():
                          "spent": status[n]["spent"], "spent_exact": format(status[n]["spent"], ".12f"),
                          "state": status[n]["state"]} for n in perms],
         "users": users.list_users(),
+        "projects": projects.list_projects(),
+        "shared": shared.list_for_admin(),
         "signups": accounts.list_signups(),
         "rules": security.get_rule_actions(),
         "actions": admins.recent_actions(50),
@@ -396,6 +424,61 @@ def set_active(name: str, body: ActiveIn, admin: dict = Depends(current_admin)):
     _run(admin, "enabled user" if body.active else "disabled user", name,
          lambda: users.set_user_active(name, body.active))
     return {"ok": True}
+
+
+@protected.post("/users/{name}/head")
+def set_head(name: str, body: HeadIn, admin: dict = Depends(current_admin)):
+    department = _run(admin, "made head" if body.head else "removed head", name, lambda: users.set_head(name, body.head))
+    return {"ok": True, "department": department}
+
+
+# ---------------------------------------------------------------- projects
+@protected.post("/projects")
+def add_project(body: ProjectIn, admin: dict = Depends(current_admin)):
+    project_id = _run(admin, "added project", f"{body.name.strip()} ({body.department})",
+                      lambda: projects.create_project(body.name, body.department))
+    return {"ok": True, "id": project_id}
+
+
+@protected.post("/projects/{project_id}/rename")
+def rename_project(project_id: int, body: ProjectNameIn, admin: dict = Depends(current_admin)):
+    return _change_named(admin, "renamed project", lambda: " -> ".join(projects.rename_project(project_id, body.name)))
+
+
+@protected.post("/projects/{project_id}/delete")
+def delete_project(project_id: int, admin: dict = Depends(current_admin)):
+    return _change_named(admin, "deleted project", lambda: projects.delete_project(project_id))
+
+
+@protected.post("/projects/{project_id}/members")
+def add_members(project_id: int, body: MembersIn, admin: dict = Depends(current_admin)):
+    who = ", ".join(body.users) if len(body.users) <= 3 else f"{len(body.users)} people"
+    return _change_named(admin, "added to project", lambda: f"{who} -> {projects.add_members(project_id, body.users)}")
+
+
+@protected.post("/projects/{project_id}/members/remove")
+def remove_member(project_id: int, body: MemberIn, admin: dict = Depends(current_admin)):
+    return _change_named(admin, "removed from project", lambda: f"{body.user} -> {projects.remove_member(project_id, body.user)}")
+
+
+# ---------------------------------------------------------------- shared results. The activity log keeps the project, never a title.
+@protected.get("/shared/{result_id}")
+def open_shared(result_id: int):
+    try:
+        return shared.open_for_admin(result_id)
+    except GovernanceError as exc:
+        raise HTTPException(404, str(exc)) from None
+
+
+@protected.post("/shared/{result_id}/decide")
+def decide_shared(result_id: int, body: DecideIn, admin: dict = Depends(current_admin)):
+    return _change_named(admin, "approved result" if body.approve else "rejected result",
+                         lambda: shared.decide_as_admin(admin["username"], result_id, body.approve, body.reason))
+
+
+@protected.post("/shared/{result_id}/remove")
+def remove_shared(result_id: int, admin: dict = Depends(current_admin)):
+    return _change_named(admin, "removed result", lambda: shared.remove_as_admin(result_id))
 
 
 @protected.post("/access")

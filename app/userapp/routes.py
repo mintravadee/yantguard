@@ -7,6 +7,7 @@
   /app/api/me         who you are, the providers you may use, your department's budget
   /app/api/usage      your own numbers this month and your latest requests
   /app/api/chats      your saved chats: list, open, save, rename, delete (only yours)
+  /app/api/shared     results shared with your projects: list, open, share, approve or reject (heads), use in a chat, remove
 
 A user sees only their own data. The key is sent in the X-API-Key header, the same key the
 gateway already checks, and questions go to POST /api/gateway/request, so the permission,
@@ -24,7 +25,7 @@ from pydantic import BaseModel, Field
 from app.dashboard.routes import HEADERS, same_origin
 from app.dashboard.routes import STATIC as DASHBOARD_STATIC
 from app.gateway.schemas import MAX_PROMPT_CHARS
-from app.governance import accounts, analytics, budgets, chats, providers, users
+from app.governance import accounts, analytics, budgets, chats, providers, shared, users
 from app.governance.users import GovernanceError
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -212,7 +213,7 @@ def chat_open(chat_id: int, who: dict = Depends(current_user)):
 def chat_save(body: SaveIn, who: dict = Depends(current_user)):
     cid = _chat_call(chats.save_exchange, who["user"], body.chat_id, body.title, body.question, body.answer,
                      body.provider, body.model, body.tokens, body.replace_last)
-    return {"chat_id": cid}
+    return {"chat_id": cid, "answer_id": _chat_call(chats.last_answer_id, who["user"], cid)}
 
 
 @router.post("/api/chats/{chat_id}/rename", dependencies=[Depends(desktop_only), Depends(same_origin)])
@@ -229,6 +230,62 @@ def chat_delete(chat_id: int, who: dict = Depends(current_user)):
 @router.post("/api/chats/delete-all", dependencies=[Depends(desktop_only), Depends(same_origin)])
 def chat_delete_all(who: dict = Depends(current_user)):
     return {"deleted": _chat_call(chats.delete_all, who["user"])}
+
+
+# ---------------------------------------------------------------- shared results (the rules are in shared.py)
+class ShareIn(BaseModel):
+    message_id: int
+    project_id: int
+    title: str = Field(max_length=200)
+    check: str = Field(max_length=64)
+
+
+class DecideIn(BaseModel):
+    approve: bool
+    reason: str | None = Field(default=None, max_length=shared.MAX_REASON)
+
+
+@router.get("/api/shared", dependencies=[Depends(desktop_only)])
+def shared_list(who: dict = Depends(current_user)):
+    return _chat_call(shared.list_for_user, who["user"])
+
+
+@router.post("/api/shared/seen", dependencies=[Depends(desktop_only), Depends(same_origin)])
+def shared_seen(who: dict = Depends(current_user)):
+    _chat_call(shared.mark_seen, who["user"])
+    return {"ok": True}
+
+
+@router.get("/api/shared/preview/{message_id}", dependencies=[Depends(desktop_only)])
+def shared_preview(message_id: int, who: dict = Depends(current_user)):
+    return _chat_call(shared.preview, who["user"], message_id)
+
+
+@router.get("/api/shared/{result_id}", dependencies=[Depends(desktop_only)])
+def shared_open(result_id: int, who: dict = Depends(current_user)):
+    return _chat_call(shared.open_for_user, who["user"], result_id)
+
+
+@router.post("/api/shared", dependencies=[Depends(desktop_only), Depends(same_origin)])
+def shared_new(body: ShareIn, who: dict = Depends(current_user)):
+    return {"id": _chat_call(shared.share, who["user"], body.message_id, body.project_id, body.title, body.check)}
+
+
+@router.post("/api/shared/{result_id}/decide", dependencies=[Depends(desktop_only), Depends(same_origin)])
+def shared_decide(result_id: int, body: DecideIn, who: dict = Depends(current_user)):
+    _chat_call(shared.decide_as_head, who["user"], result_id, body.approve, body.reason)
+    return {"ok": True}
+
+
+@router.post("/api/shared/{result_id}/use", dependencies=[Depends(desktop_only), Depends(same_origin)])
+def shared_use(result_id: int, who: dict = Depends(current_user)):
+    return {"chat_id": _chat_call(shared.use, who["user"], result_id)}
+
+
+@router.post("/api/shared/{result_id}/remove", dependencies=[Depends(desktop_only), Depends(same_origin)])
+def shared_remove(result_id: int, who: dict = Depends(current_user)):
+    _chat_call(shared.remove_as_user, who["user"], result_id)
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- my account

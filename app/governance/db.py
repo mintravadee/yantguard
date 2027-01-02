@@ -182,6 +182,45 @@ CREATE TABLE IF NOT EXISTS user_sessions (
     expires_at TEXT NOT NULL
 );
 
+-- v0.5.0: a head leads the department they are in now. Moving to another department ends it (see users.py).
+CREATE TABLE IF NOT EXISTS department_heads (
+    user_id       INTEGER PRIMARY KEY REFERENCES users (id),
+    department_id INTEGER NOT NULL REFERENCES departments (id)
+);
+-- v0.5.0: projects and the people in them. Members may come from any department.
+CREATE TABLE IF NOT EXISTS projects (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    department_id INTEGER NOT NULL REFERENCES departments (id),
+    created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE TABLE IF NOT EXISTS project_members (
+    project_id INTEGER NOT NULL REFERENCES projects (id),
+    user_id    INTEGER NOT NULL REFERENCES users (id),
+    added_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    PRIMARY KEY (project_id, user_id)
+);
+-- v0.5.0: one question and answer shared with a project. title, question, answer and reason are masked and encrypted
+-- (see shared.py). based_on: the author of the shared result that the chat was started from. source_message is only used to notice that the same answer is shared twice.
+CREATE TABLE IF NOT EXISTS shared_results (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id     INTEGER NOT NULL REFERENCES projects (id),
+    author_id      INTEGER NOT NULL REFERENCES users (id),
+    source_message INTEGER NOT NULL,
+    title          TEXT NOT NULL,
+    question       TEXT NOT NULL,
+    answer         TEXT NOT NULL,
+    status         TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'approved', 'rejected')),
+    reason         TEXT,                                  -- why it was rejected (optional)
+    decided_user   INTEGER REFERENCES users (id),         -- the head who decided ...
+    decided_admin  TEXT,                                  -- ... or the admin
+    decided_at     TEXT,
+    based_on       TEXT,
+    author_news    INTEGER NOT NULL DEFAULT 0,            -- 1: decided, and the author has not looked at it yet
+    created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_shared_project ON shared_results (project_id, status);
+
 -- v0.3.1: each employee's saved chats (YantChat sidebar). title and content are encrypted (see chats.py). Only the owner can read them through /app/api/chats.
 CREATE TABLE IF NOT EXISTS chats (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -291,6 +330,12 @@ def init_db() -> None:
         # Older databases: add the nullable price version link. Existing rows keep NULL; no data changes.
         if "price_version_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(requests)")}:
             conn.execute("ALTER TABLE requests ADD COLUMN price_version_id INTEGER")
+        # v0.5.0, older databases: a chat may be started from a shared result. Existing rows keep NULL; no data changes.
+        for table, column, kind in (("chats", "based_on", "TEXT"), ("chats", "copied_answer", "INTEGER"),
+                                    ("shared_results", "based_on", "TEXT"),
+                                    ("shared_results", "author_news", "INTEGER NOT NULL DEFAULT 0")):
+            if column not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         from app.governance.pricing_migration import upgrade
 
         upgrade(conn)
