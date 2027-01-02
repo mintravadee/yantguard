@@ -9,8 +9,12 @@ Client / desktop app
 RequestLogMiddleware  (app/governance/request_log.py)
    1. authenticate the key            → 401 if invalid
    2. check department → provider     → 403 if not allowed
-   3. forward to the gateway route    (app/gateway/routes.py, Gemini / Groq clients)
-   4. write one row to the request log
+   3. read the monthly budget         → 503 if it cannot be checked
+   4. check billing mode and price    → metered: 429 if the budget is used up, 403 if there is no price
+                                        Free tier: neither applies
+   5. security filter                 → 400 if blocked; other sensitive data is masked
+   6. forward to the gateway route    (app/gateway/routes.py, Gemini / Groq clients)
+   7. write one row to the request log (refused requests too)
         ▼
 External AI provider
 ```
@@ -59,5 +63,4 @@ shown only to their owner, and deleted 30 days after the last message.
 
 ## Next
 
-Cost per request (price table), budgets and alerts, security filter with audit log,
-token optimization, memory system.
+Cached and reasoning token prices, token optimization, memory system.
