@@ -202,6 +202,7 @@ Estimating tokens before a request is not exact. Only OpenAI-family tokenizers a
 6. Pre-request cost blocking or warning in scope? (Decided, see 4.1 #4)
 7. Which roles besides Admin may view or edit prices in price management? (Decided: Admin only, see 4.1 #5)
 8. Which reference source is available first? (Decided: LiteLLM is optional. See sections 3.3 and 3.6 and PR-06 for explicit switching.)
+9. When should the built-in Gemini prices be updated? (Deferred: Min and Jin discuss it at the end of January 2027, or sooner if real users start earlier. The code notes that the introductory prices end on 2026-12-31, so costs may be shown too low after that.)
 
 ### 4.1 v1 decision proposals (pending team decision)
 
@@ -236,3 +237,4 @@ Proposals only. Nothing here is decided until the team marks it "Decided" and up
 | 2027-01-02 | v0.2.5: replaced the 50% highlight threshold with four colours for the size of a price change (PR-06, #18). | Min |
 | 2027-01-02 | v0.2.5: added explicit Free tier billing and the budget exception (PR-11, PR-14, #41). Deferred subscription and quota tracking. | - |
 | 2027-01-02 | v0.2.5: updated the section 3.0 baseline for exact price matching and reference price sync (#18), and noted cached and reasoning token prices as planned next (PR-02). No requirement changed. | - |
+| 2027-01-02 | v0.2.5: added open question 9 about the built-in Gemini prices, moved here from `handoff.md`. No requirement changed. | - |
