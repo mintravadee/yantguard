@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS requests (
     prompt_tokens     INTEGER,
     completion_tokens INTEGER,
     total_tokens      INTEGER,
-    cost_usd          TEXT,            -- USD with 12 decimal places, NULL if unknown
+    cost_usd          TEXT,            -- USD with 12 decimal places, NULL if unknown or Free tier
     status_code       INTEGER NOT NULL,
     success           INTEGER NOT NULL,
     latency_ms        INTEGER,
@@ -81,6 +81,11 @@ CREATE TABLE IF NOT EXISTS requests (
     price_version_id  INTEGER          -- model_pricing_versions.id used for cost_usd; NULL if unknown or older row
 );
 CREATE INDEX IF NOT EXISTS idx_requests_created_at ON requests (created_at);
+
+CREATE TABLE IF NOT EXISTS free_tier_models (
+    name TEXT PRIMARY KEY,
+    free_model TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS departments (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -351,6 +356,9 @@ def init_db() -> None:
         upgrade(conn)
         _upgrade_money(conn)
         _upgrade_request_department(conn)
+        # Existing accounts and historical requests default to metered.
+        if "billing_mode" not in {r["name"] for r in conn.execute("PRAGMA table_info(requests)")}:
+            conn.execute("ALTER TABLE requests ADD COLUMN billing_mode TEXT NOT NULL DEFAULT 'metered'")
     _look_after_old_chats()
 
 
@@ -400,14 +408,15 @@ def log_request(
     department=None,
     cost_usd=None,
     price_version_id=None,
+    billing_mode="metered",
 ) -> None:
     """Insert one row of the request log. It never holds prompt text."""
     with get_conn() as conn:
         conn.execute(
             """INSERT INTO requests
                (user_name, department, provider, model, prompt_tokens, completion_tokens,
-                total_tokens, cost_usd, status_code, success, latency_ms, error, price_version_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                total_tokens, cost_usd, status_code, success, latency_ms, error, price_version_id, billing_mode)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (user_name, department, provider, model, prompt_tokens, completion_tokens,
-             total_tokens, _stored_cost(cost_usd), status_code, int(success), latency_ms, error, price_version_id),
+             total_tokens, _stored_cost(cost_usd), status_code, int(success), latency_ms, error, price_version_id, billing_mode),
         )

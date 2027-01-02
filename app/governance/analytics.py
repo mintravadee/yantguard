@@ -251,7 +251,7 @@ def request_page(days: int = 30, *, outcome: str = "", user: str = "", departmen
     rows = _rows(
         f"""SELECT r.id AS id, r.created_at AS time, COALESCE(r.user_name, '{NO_USER}') AS user,
                    r.department AS department,
-                   r.provider AS provider, r.model AS model, r.total_tokens AS tokens, r.cost_usd AS cost_usd,
+                   r.provider AS provider, r.model AS model, r.total_tokens AS tokens, r.billing_mode, r.cost_usd AS cost_usd,
                    r.status_code AS status_code, r.latency_ms AS latency_ms, r.error AS error,
                    {OVER_BUDGET} AS over_budget
             FROM requests r WHERE {" AND ".join(where)} ORDER BY r.created_at DESC, r.id DESC LIMIT ?""",
@@ -296,7 +296,7 @@ def user_month(user_name: str) -> dict:
 def user_recent(user_name: str, limit: int = 20) -> list:
     return _rows(
         """SELECT created_at, provider, model, prompt_tokens, completion_tokens, total_tokens,
-                  cost_usd, status_code, success, error
+                  cost_usd, billing_mode, status_code, success, error
            FROM requests WHERE user_name = ? ORDER BY id DESC LIMIT ?""",
         (user_name, max(1, min(int(limit), 100))),
     )

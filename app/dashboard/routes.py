@@ -13,6 +13,7 @@ import socket
 import time
 from decimal import Decimal
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -268,6 +269,7 @@ class BudgetIn(BaseModel):
 
 
 class ProviderIn(BaseModel):
+    billing_mode: Literal["metered", "free"] = "metered"
     name: str = Field(min_length=2, max_length=30)
     label: str | None = Field(default=None, max_length=60)
     base_url: str | None = Field(default=None, max_length=300)
@@ -461,9 +463,10 @@ def list_providers():
 @protected.post("/providers")
 def save_provider(body: ProviderIn, admin: dict = Depends(current_admin)):
     save = providers.add_provider if body.new else providers.save_provider
-    name = _run(admin, "saved provider", body.name.strip().lower(), lambda: save(
+    mode = "Free tier" if body.billing_mode == "free" else "Metered"
+    name = _run(admin, "saved provider", f"{body.name.strip().lower()} ({mode})", lambda: save(
         body.name, label=body.label, base_url=body.base_url, model=body.model, api_key=body.api_key,
-        price_in=body.price_in, price_out=body.price_out, created_by=admin["username"]))
+        billing_mode=body.billing_mode, price_in=body.price_in, price_out=body.price_out, created_by=admin["username"]))
     return {"ok": True, "name": name}
 
 

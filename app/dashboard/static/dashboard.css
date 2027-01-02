@@ -222,6 +222,9 @@ button.row[aria-expanded="true"] .icon { transform: rotate(90deg); }
 .tick { display: inline-flex; align-items: center; gap: 6px; margin: 0 14px 0 0; }
 .tick input { width: auto; margin: 0; }
 form .tick { margin: 14px 0 0; }
+.billing-mode { border: 0; padding: 0; margin: 14px 0 0; }
+.billing-mode .tick { margin: 6px 14px 0 0; }
+.billing-mode + .pair input:disabled { opacity: .55; cursor: not-allowed; }
 .log-filters input[type="search"] { width: 190px; max-width: 100%; margin: 0; padding: 5px 10px; font: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--page); color: var(--text); }
 @media (max-width: 600px) {
   .user-row { grid-template-columns: minmax(0, 1fr) 74px 18px; } .user-row > span:nth-child(2) { display: none; }

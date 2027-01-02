@@ -63,7 +63,7 @@
           <button id="show-cost" type="button" aria-pressed="true">Cost</button>
           <button id="show-requests" type="button" aria-pressed="false">Requests</button>
         </div>
-        <button type="button" class="hint" data-hint="Per day (UTC). Costs are equivalent list prices; the free tier itself costs $0." aria-label="Help: chart">?</button>
+        <button type="button" class="hint" data-hint="Per day (UTC). Estimated costs exclude Free tier usage." aria-label="Help: chart">?</button>
         <div id="chart-period" class="controls">
           <label id="period">Period
             <select id="days">
@@ -183,7 +183,7 @@
     </section>
     <section class="card">
       <div class="card-head"><h2>Model prices</h2><span id="price-synced" class="muted to-end"></span><button id="sync-prices" type="button">Sync prices</button></div>
-      <p class="muted note">Compares your prices with LiteLLM's public list. The list is not official, and no price changes until you choose a synced price.</p>
+      <p class="muted note">Compares metered prices with LiteLLM's public list. The list is not official, and no price changes until you choose a synced price.</p>
       <div id="m-prices"></div>
     </section>
   </section>
@@ -345,6 +345,11 @@
       <p id="pv-found" class="status-ok note"></p>
       <label>Model <input id="pv-model" type="text" maxlength="100" list="pv-models" autocomplete="off"></label>
       <datalist id="pv-models"></datalist>
+      <fieldset class="billing-mode">
+        <legend>Billing mode</legend>
+        <label class="tick"><input type="radio" name="pv-billing" id="pv-metered" checked> Metered</label>
+        <label class="tick"><input type="radio" name="pv-billing" id="pv-free"> Free tier</label>
+      </fieldset>
       <div class="pair">
         <label>Input price ($) <input id="pv-in" type="number" min="0" step="any"></label>
         <label>Output price ($) <input id="pv-out" type="number" min="0" step="any"></label>
@@ -369,6 +374,11 @@
     <div id="pe-model-part">
       <label>Model <input id="pe-model" type="text" maxlength="100" list="pe-models" autocomplete="off"></label>
       <datalist id="pe-models"></datalist>
+      <fieldset class="billing-mode">
+        <legend>Billing mode</legend>
+        <label class="tick"><input type="radio" name="pe-billing" id="pe-metered" checked> Metered</label>
+        <label class="tick"><input type="radio" name="pe-billing" id="pe-free"> Free tier</label>
+      </fieldset>
       <div class="pair">
         <label>Input price ($) <input id="pe-in" type="number" min="0" step="any"></label>
         <label>Output price ($) <input id="pe-out" type="number" min="0" step="any"></label>
