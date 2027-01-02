@@ -1,6 +1,6 @@
 # SPEC.md — YantGuard
 
-Status: DRAFT v0.2.5 — Last reviewed: 2026-12-31
+Status: DRAFT v0.2.6 — Last reviewed: 2027-01-02
 
 Requirements are owned by the Milestone Owner (Min), as defined in `AGENTS.md` section 1. Changes to this file follow `AGENTS.md` section 10.
 Items marked **[PM DECISION]** or **[PM DECISION REQUIRED]** are unresolved team decisions. AI agents must not decide them; they ask the user, and the team decides.
@@ -108,8 +108,16 @@ Rules:
 - The first sync implementation covers input and output rates only. Cached and reasoning rates remain in v1 scope for later work under PR-02.
 - Acceptance: list only models from configured providers. Before applying anything, show current and retrieved rates side by side and identify new, changed and removed entries.
 - Acceptance: if a model is missing from a new download, flag it and keep its existing price active.
-- Acceptance: the Admin approves or rejects each proposed price individually. No bulk approval is allowed, including for changes of 50% or less. New models and changes from a previous price of zero always require individual approval.
-- Acceptance: highlight changes above a configurable threshold (default 50%). The threshold affects highlighting only.
+- Acceptance: the Admin approves or rejects each proposed price individually. No bulk approval is allowed, whatever the size of the change. New models and changes from a previous price of zero always require individual approval.
+- Acceptance: highlight every change with its percentage and sign, for input and output separately. The colour shows the size of the change and affects highlighting only. In v1 the limits are fixed in the code.
+
+  | Colour | Price goes up | Price goes down | Reason for the limit |
+  | --- | --- | --- | --- |
+  | Green | below 25% | below 20% | With the same usage, a department below its 80% budget warning stays within its budget. |
+  | Yellow | 25% to 100% | 20% to 50% | A rise of 25% can take a department at the 80% warning to 100%. |
+  | Orange | above 100%, below 900% | above 50%, below 90% | More than 2 times higher or lower. |
+  | Red | 900% or more | 90% or more | 10 times or more. It may be a wrong unit or a moved decimal point. |
+
 - Acceptance: approval creates a reference price version subject to section 3.3 priority. Approving a reference price alone cannot displace an active Admin override.
 - Acceptance: to switch from an Admin override to LiteLLM, show the current override and proposed reference rate together. The Admin must explicitly confirm ending the override and approving the individual reference price in the same action. The override ends only when the reference price takes effect (PR-04).
 - Acceptance: a failed or invalid download changes nothing and shows an error.
@@ -219,3 +227,4 @@ Proposals only. Nothing here is decided until the team marks it "Decided" and up
 | 2026-12-28 | v0.2.3: saved-chat rule decided by the team (section 2); updated the status of missing token usage in section 3.0 and the PR-14 risk note to match the code; no pricing requirement or decision changed | Min / Jin |
 | 2026-12-28 | v0.2.4: confirmed 12 decimal places for request costs and 4 for display (PR-08, section 4.1 #6) | Approved by Min |
 | 2026-12-31 | v0.2.5: recorded Admin-only price management, manual sync with optional LiteLLM pricing, explicit source switching, individual review, missing models, first-sync token types and retirement of `prices.json` (#12, #18). | Min |
+| 2027-01-02 | v0.2.6: replaced the 50% highlight threshold with four colours for the size of a price change (PR-06, #18). | Min |
