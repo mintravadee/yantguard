@@ -26,6 +26,8 @@ governance code can be developed independently.
 | `app/governance/db.py` | SQLite connection and schema |
 | `app/governance/users.py` | Departments, users, API keys, provider permissions |
 | `app/governance/providers.py` | AI providers and their encrypted API keys (added in the dashboard) |
+| `app/governance/pricing.py`, `pricing_versions.py` | Request cost, and the stored price versions behind it |
+| `app/governance/pricing_litellm.py`, `pricing_sync.py`, `pricing_staging.py` | Price sync: download LiteLLM's list, check and compare it, and keep it for an admin's decision |
 | `app/gateway/openai_compat.py` | One adapter for any OpenAI-style API (OpenAI, Mistral, DeepSeek, local Ollama, ...) |
 | `app/governance/request_log.py` | Middleware: key check, permission check, logging |
 | `scripts/` | Launchers and admin tools |
@@ -45,6 +47,9 @@ governance code can be developed independently.
 | `department_providers` | Which providers a department may use (default deny) |
 | `providers` | Providers the company set up: base URL, model, encrypted API key, optional prices |
 | `free_tier_models` | The model of a provider that an admin set to Free tier. No row means Metered |
+| `model_pricing_versions` | Every price of a provider's model with its start and end time; old prices are never changed |
+| `pricing_syncs`, `pricing_sync_items` | Each price sync (source, time, admin) and its prices waiting for a decision; never used as live prices |
+| `pricing_kept` | Models an admin keeps using although the list has no usable price |
 | `requests` | One row per gateway request: user, provider, model, tokens, billing mode, cost, status, latency |
 | `chats`, `chat_messages` | Saved YantChat conversations; titles, questions and answers are encrypted |
 

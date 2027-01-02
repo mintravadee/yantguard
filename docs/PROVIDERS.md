@@ -31,6 +31,12 @@ Yant Guard cannot see the provider's bill. If a billed account is set to Free ti
 stopped. To stay safe, use an API key from an account with no payment method, or set a spending limit at the
 provider if it offers one.
 
+**Synced prices (metered models).** Under **Model prices** on the Providers page, **Sync prices** downloads LiteLLM's
+public price list and compares it with the prices in use. No price changes until you press **Apply LiteLLM price** on a
+line. **Reject** keeps the price in use. The list is not official, so check the provider's own price page first. Only
+Gemini, Groq, OpenAI, Mistral AI, DeepSeek, Together AI and OpenRouter at their own addresses can be synced. Enter other
+prices by hand. See [Model prices](DASHBOARD.md#model-prices) for every button and the colours.
+
 ## How keys are protected
 
 - Keys are encrypted (Fernet) in the database. The encryption key is the file `secret.key` next to
