@@ -91,8 +91,8 @@ def set_user_active(user_name: str, active: bool) -> None:
 
 
 def move_user(user_name: str, department: str) -> str:
-    """Put a user in another department. Returns the old one. Spending is counted by a person's current
-    department, so what they already spent this month moves with them."""
+    """Put a user in another department. Returns the old one. Past requests and spending stay
+    with the old department; only new requests count toward the new department."""
     init_db()
     with get_conn() as conn:
         row = conn.execute("""SELECT d.name AS department FROM users u JOIN departments d ON d.id = u.department_id

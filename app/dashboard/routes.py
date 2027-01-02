@@ -197,13 +197,25 @@ def summary(days: int = Query(30, ge=1, le=365)):
 
 @protected.get("/requests")
 def request_log(days: int = Query(30, ge=1, le=365), outcome: str = Query("", max_length=20),
-                user: str = Query("", max_length=60), provider: str = Query("", max_length=60),
+                user: str = Query("", max_length=60), department: str = Query("", max_length=60),
+                no_department: bool = Query(False), provider: str = Query("", max_length=60),
                 before_time: str = Query("", max_length=40), before_id: int = Query(0, ge=0, le=2**62),
                 limit: int = Query(50, ge=1, le=500)):
     """One page of the request log. The filter lists come with the first page only."""
     before = (before_time, before_id) if before_time else None
-    page = analytics.request_page(days, outcome=outcome, user=user, provider=provider, before=before, limit=limit)
+    page = analytics.request_page(days, outcome=outcome, user=user, department=department,
+                                  no_department=no_department, provider=provider, before=before, limit=limit)
     return page if before else {**page, **analytics.log_choices(days)}
+
+
+@protected.get("/usage/users")
+def usage_users(days: int = Query(30, ge=1, le=365), department: str = Query("", max_length=60),
+                no_department: bool = Query(False)):
+    """Top users for the period, optionally filtered by saved department before LIMIT."""
+    return {
+        "users": analytics.by_user(days, limit=USER_LIMIT, department=department, no_department=no_department),
+        "user_limit": USER_LIMIT,
+    }
 
 
 # ---------------------------------------------------------------- management
